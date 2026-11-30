@@ -12,6 +12,8 @@ dependencies = ["numpy>=1.22"]
 
 [project.optional-dependencies]
 dev = ["pytest>=7"]
+plots = ["matplotlib>=3.5"]
+notebooks = ["matplotlib>=3.5", "jupyter>=1.0"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -24,4 +26,8 @@ filterwarnings = [
     # Except: numpy 2.0 on Apple's Accelerate BLAS raises spurious floating
     # point flags in matmul, on finite, well-conditioned input.  Not ours.
     "ignore:.*encountered in matmul:RuntimeWarning",
+    # Same spurious flags from Accelerate's LAPACK, which batch.py's
+    # log-determinant hits once the dense joint is a few hundred wide.
+    # The value is unaffected: it still matches the filter's loglik.
+    "ignore:.*encountered in slogdet:RuntimeWarning",
 ]

@@ -1,0 +1,1089 @@
+% =====================================================================
+%  Linear-Gaussian State Space Models and the Kalman Filter
+%  Group project report -- SKELETON (version 2)
+%
+%  The red blocks say what belongs in each part.  Delete each one as you
+%  write that part.  To hide them all at once, change \shownotestrue to
+%  \shownotesfalse just below.
+%
+%  If your LaTeX install lacks the algorithm packages, delete the two
+%  \usepackage lines marked PSEUDOCODE and the one algorithm block in
+%  Section 4.1.
+% =====================================================================
+
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{algorithm}      % PSEUDOCODE
+\usepackage{algpseudocode}  % PSEUDOCODE
+\usepackage{hyperref}
+
+% ---------------------------------------------------------------- notes
+\newif\ifshownotes
+\shownotestrue                      % <-- \shownotesfalse hides all guidance
+
+\definecolor{notecolour}{RGB}{160,40,40}
+\newcommand{\guide}[1]{%
+  \ifshownotes
+    \par\smallskip
+    {\color{notecolour}\small
+     \textbf{To write here.}
+     \begin{itemize}[leftmargin=1.4em,itemsep=1pt,topsep=2pt]#1\end{itemize}}%
+    \par\smallskip
+  \fi}
+
+% ------------------------------------------------------------- notation
+\newcommand{\Nor}{\mathcal{N}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\Cov}{\operatorname{Cov}}
+\newcommand{\tp}{^{\top}}
+\newcommand{\mt}[2]{m_{#1\mid #2}}   % \mt{t}{t-1} is m_{t|t-1}
+\newcommand{\Pt}[2]{P_{#1\mid #2}}   % \Pt{t}{t-1} is P_{t|t-1}
+\newcommand{\Fe}{\mathcal{F}}        % the free energy
+
+\theoremstyle{plain}
+\newtheorem{lemma}{Lemma}[section]
+\newtheorem{proposition}[lemma]{Proposition}
+\theoremstyle{definition}
+\newtheorem{example}[lemma]{Example}
+\theoremstyle{remark}
+\newtheorem{remark}[lemma]{Remark}
+
+\title{Linear-Gaussian State Space Models\\ and the Kalman Filter}
+\author{Victor Sze \and Lozko Pilev \and Nigel Prem Lim \and Aseem Kulkarni}
+\date{Supervisor: Dr Sam Power \\[0.5em] \today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\guide{
+  \item Write this last.
+  \item Four or five sentences: the problem (a hidden state seen only
+    through noisy measurements), the linear-Gaussian case as the one
+    setting solved exactly, what the report derives and implements, and
+    what the simulation study shows.
+}
+\end{abstract}
+
+\tableofcontents
+
+% =====================================================================
+\section{Introduction and aims}
+% =====================================================================
+
+\guide{
+  \item Open with the question, not the algorithm: a system evolves, we
+    see it only indirectly, and we want to know what is going on inside
+    it. Separate the two things we might want: what was the state, and
+    what were the parameters.
+  \item Give real-world settings where data has this shape: navigation
+    and tracking, weather prediction, sports player and team ratings,
+    epidemic modelling, econometrics and finance. One sentence each; say
+    what is hidden and what is measured in each.
+  \item Explain the pipeline the report follows: phenomenon $\to$
+    mathematical model $\to$ tasks (filtering, smoothing, parameter
+    estimation) $\to$ algorithms that solve those tasks.
+  \item Close with the aims and an outline of the sections. Cite the two
+    main texts here, \cite{sarkka2023} and \cite{sanzalonso2023}.
+}
+
+\subsection{Why linear-Gaussian models?}
+
+\guide{
+  \item General state space models are hard; narrowing to a class where
+    the tasks are tractable is what makes an exact treatment possible.
+    Mention the other common tractable choice, finite state spaces, in a
+    sentence, to show the linear-Gaussian choice is a choice.
+  \item Three reasons: it is \emph{possible} (everything is exact and in
+    closed form), it is \emph{reasonable} (many systems really are
+    approximately linear with roughly Gaussian noise), and it is often a
+    \emph{good approximation} to a smooth nonlinear system.
+  \item Say honestly what this does not give you: it does not make all
+    state space models easy, but it is the case worth understanding
+    first.
+}
+
+The third reason is linearisation: a smooth nonlinear system behaves
+locally like a linear-Gaussian one,
+\begin{equation}
+  x_t = f(x_{t-1}) + \sigma \xi_t
+  \quad\approx\quad
+  f(\mu) + f'(\mu)\,(x_{t-1} - \mu) + \sigma \xi_t .
+  \label{eq:linearisation}
+\end{equation}
+
+\guide{
+  \item Explain \eqref{eq:linearisation} in words and say where the
+    approximation breaks down.
+}
+
+% =====================================================================
+\section{Model and tasks}
+% =====================================================================
+
+\subsection{The model}
+
+The hidden state is $x_t \in \R^{d}$ and the measurement is
+$y_t \in \R^{k}$, for $t = 1, \dots, T$:
+\begin{align}
+  \text{Dynamics:} \quad && x_t &= F x_{t-1} + q_t, & q_t &\sim \Nor(0, Q), \label{eq:dynamics}\\
+  \text{Measurement:} \quad && y_t &= H x_t + r_t, & r_t &\sim \Nor(0, R), \label{eq:measurement}\\
+  \text{Prior:} \quad && x_0 &\sim \Nor(m_0, P_0). && \label{eq:prior}
+\end{align}
+Equivalently, in conditional form,
+\begin{equation}
+  x_t \mid x_{t-1} \sim \Nor(F x_{t-1},\, Q),
+  \qquad
+  y_t \mid x_t \sim \Nor(H x_t,\, R).
+  \label{eq:conditional-form}
+\end{equation}
+
+\guide{
+  \item Give the shape of every matrix and say it out loud: $F$ is
+    $d \times d$, $Q$ is $d \times d$ and positive semi-definite, $H$ is
+    $k \times d$, $R$ is $k \times k$ and positive definite. Checking
+    shapes is the quickest way to catch an error in what follows.
+  \item Say in words what each equation means: the state moves, and we
+    see a noisy linear function of it.
+  \item Note that \eqref{eq:dynamics}--\eqref{eq:prior} and
+    \eqref{eq:conditional-form} are the same model written two ways, and
+    that both appear in the literature.
+}
+
+A known constant drift $u$ is a harmless variant, used by the running
+example of Section~\ref{sec:examples}; it changes the prediction mean
+from $Fm$ to $Fm + u$ and nothing else:
+\begin{equation}
+  x_t = F x_{t-1} + u + q_t .
+  \label{eq:drift}
+\end{equation}
+
+\subsection{Assumptions}
+
+\guide{
+  \item State the four assumptions and, for each, one sentence on what it
+    buys us and one on when it might fail in practice.
+  \item (A1) Markov dynamics: $x_t$ depends on the past only through
+    $x_{t-1}$.
+  \item (A2) The measurements are conditionally independent given the
+    current state.
+  \item (A3) $q_t$, $r_t$ and $x_0$ are mutually independent and Gaussian.
+  \item (A4) $F, Q, H, R$ are known. Say explicitly that
+    Section~\ref{sec:parameters} drops this one.
+}
+
+\subsection{The three tasks}\label{sec:tasks}
+
+\guide{
+  \item Introduce the three questions and keep the names straight, since
+    the rest of the report uses them constantly. The distinction is only
+    which measurements we are allowed to condition on.
+  \item Say which task each later section answers: filtering in
+    Section~\ref{sec:filter}, prediction in Section~\ref{sec:prediction},
+    smoothing in Section~\ref{sec:smoother}.
+}
+\begin{align}
+  \text{Filtering:} \quad  & p(x_t \mid y_{1:t})     && \text{the state now,} \label{eq:task-filter}\\
+  \text{Prediction:} \quad & p(x_{t+h} \mid y_{1:t}) && \text{the state in the future,} \label{eq:task-predict}\\
+  \text{Smoothing:} \quad  & p(x_t \mid y_{1:T})     && \text{a past state, using all the data.} \label{eq:task-smooth}
+\end{align}
+
+\subsection{Notation}\label{sec:notation}
+
+\guide{
+  \item Fix the notation here, once, and make everybody use it. The
+    moments carry two indices: the time of the state, and the last
+    measurement conditioned on.
+  \item $\mt{t}{t-1}, \Pt{t}{t-1}$ are the \emph{predictive} moments;
+    $\mt{t}{t}, \Pt{t}{t}$ the \emph{filtering} moments; $\mt{t}{T},
+    \Pt{t}{T}$ the \emph{smoothing} moments.
+  \item Measurements run $y_1, \dots, y_T$, and the prior sits at
+    $t = 0$ with no measurement attached to it. The state sequence
+    therefore runs $x_0, \dots, x_T$, one longer than the measurements.
+  \item Warn the reader about one clash: the general latent-variable
+    literature, and Section~\ref{sec:parameters} where it is quoted,
+    often writes $z$ for the latent variable and $x$ for the observed
+    data. This report keeps $x$ for the state and $y$ for the
+    measurement throughout. Say so once, here.
+}
+
+\subsection{Running examples}\label{sec:examples}
+
+\guide{
+  \item Introduce the examples once here and reuse them throughout, so
+    the reader meets no new model in the results section.
+  \item A two-dimensional drifting object: state is position, the drift
+    is known, both coordinates are observed with noise. This is the one
+    to carry through the whole report.
+  \item Vehicle tracking: state is position and velocity, only position
+    is observed. Good for showing what smoothing adds, since velocity is
+    never measured directly.
+  \item A drifting regression coefficient, such as a hedge ratio or a
+    market beta: the state is the coefficient and the measurement matrix
+    $H_t$ holds the regressor, so this is the first example where $H$
+    depends on $t$. Two of the individual extensions use it.
+}
+
+% =====================================================================
+\section{Background: linear algebra, Gaussian algebra and Bayesian updating}
+% =====================================================================
+
+\guide{
+  \item This section exists so the report is self-contained. Keep it
+    brisk: these are tools, not results.
+}
+
+\subsection{Linear algebra}
+
+\guide{
+  \item Block matrices and the Schur complement, since conditioning a
+    Gaussian is a Schur complement in disguise.
+  \item The matrix inversion lemma (Woodbury), and where it is used:
+    rewriting the update in information form, and explaining why the
+    $k \times k$ inverse is the one worth doing when $k \ll d$.
+  \item State both, prove neither, cite \cite[App.~A.2]{sarkka2023}.
+}
+\begin{equation}
+  M = \begin{pmatrix} A & B \\ C & D \end{pmatrix},
+  \qquad
+  M/D := A - B D^{-1} C
+  \quad\text{(Schur complement of } D \text{)} .
+  \label{eq:schur}
+\end{equation}
+\begin{equation}
+  (A + UCV)^{-1} = A^{-1} - A^{-1} U \left( C^{-1} + V A^{-1} U \right)^{-1} V A^{-1}.
+  \label{eq:woodbury}
+\end{equation}
+
+\subsection{Gaussian algebra}
+
+\guide{
+  \item These three lemmas are the whole content of the Kalman filter.
+    Everything in Section~\ref{sec:methods} is an application of them, so
+    state them carefully and prove the first two in full.
+  \item After the three, say the consequence out loud: every filtering
+    and smoothing distribution stays Gaussian, so it is enough to track a
+    mean and a covariance. That sentence is why the algorithm exists.
+}
+
+\begin{lemma}[Linear propagation]\label{lem:propagation}
+If $x \sim \Nor(m, P)$ and $x' \mid x \sim \Nor(Ax, B)$, then
+\begin{equation}
+  x' \sim \Nor\!\left(Am,\; A P A\tp + B\right).
+  \label{eq:propagation}
+\end{equation}
+\end{lemma}
+
+\guide{
+  \item Prove this in three lines with the laws of total expectation and
+    total variance:
+    $\E[x'] = \E[\E[x' \mid x]] = \E[Ax] = Am$, and
+    $\Cov[x'] = \Cov[\E[x' \mid x]] + \E[\Cov[x' \mid x]]
+      = A \Cov[x] A\tp + B$.
+  \item Note the small fact $\Cov[Ax] = A \Cov[x] A\tp$ that it leans on.
+  \item Say what it gives us: a Gaussian prior plus linear-Gaussian
+    dynamics gives a Gaussian predictive distribution. This is the
+    prediction step.
+}
+
+\begin{lemma}[Joint Gaussianity]\label{lem:joint}
+If $x \sim \Nor(m, P)$ and $y \mid x \sim \Nor(Hx, R)$, then $(x, y)$ is
+jointly Gaussian with
+\begin{equation}
+  \begin{pmatrix} x \\ y \end{pmatrix}
+  \sim
+  \Nor\!\left(
+    \begin{pmatrix} m \\ Hm \end{pmatrix},\;
+    \begin{pmatrix} P & P H\tp \\ H P & H P H\tp + R \end{pmatrix}
+  \right).
+  \label{eq:joint}
+\end{equation}
+\end{lemma}
+
+\guide{
+  \item Prove it by computing the two cross-covariance blocks; it is a
+    good linear algebra exercise and takes a few lines.
+  \item Check the shapes of all four blocks as you go.
+}
+
+\begin{lemma}[Conditioning]\label{lem:conditioning}
+If $(x, y)$ is jointly Gaussian with means $m_x, m_y$ and covariance
+blocks $P_{xx}, P_{xy}, P_{yy}$, then
+\begin{equation}
+  x \mid y \sim \Nor\!\left(
+    m_x + P_{xy} P_{yy}^{-1} (y - m_y),\;
+    P_{xx} - P_{xy} P_{yy}^{-1} P_{yx}
+  \right).
+  \label{eq:conditioning}
+\end{equation}
+\end{lemma}
+
+\guide{
+  \item State it, cite \cite[App.~A.1]{sarkka2023} for the proof, and
+    point out that the posterior covariance is the Schur complement
+    \eqref{eq:schur}.
+  \item Explain the mean in words: we correct the prior mean by the
+    \emph{discrepancy between the predicted measurement and the one we
+    actually saw}, scaled by how much the two variables covary relative
+    to how noisy $y$ is. This sentence is what makes the Kalman gain
+    intuitive later, so it is worth getting right here.
+}
+
+\subsection{Bayesian updating}
+
+\guide{
+  \item Describe the recursion in words before any algebra: a belief
+    about the state is pushed through the dynamics to give a predictive
+    belief, then conditioned on the new measurement by Bayes' rule to
+    give the next belief, and the cycle repeats.
+  \item A figure would earn its place here: uncertainty growing between
+    measurements and shrinking at each one.
+  \item Make the point that the filtering problem is \emph{recursive} --
+    nothing needs re-reading, the whole past enters through
+    $\mt{t-1}{t-1}, \Pt{t-1}{t-1}$.
+}
+\begin{equation}
+  \underbrace{p(x_{t-1} \mid y_{1:t-1})}_{\text{filter}}
+  \;\xrightarrow[\text{Lemma \ref{lem:propagation}}]{\text{dynamics}}\;
+  \underbrace{p(x_t \mid y_{1:t-1})}_{\text{predictive}}
+  \;\xrightarrow[\text{Lemma \ref{lem:conditioning}}]{\text{data, Bayes}}\;
+  \underbrace{p(x_t \mid y_{1:t})}_{\text{filter}}
+  \label{eq:recursion}
+\end{equation}
+
+% =====================================================================
+\section{Methods}\label{sec:methods}
+% =====================================================================
+
+\subsection{The Kalman filter}\label{sec:filter}
+
+For $t = 1, \dots, T$, the prediction step is
+\begin{equation}
+  \mt{t}{t-1} = F\, \mt{t-1}{t-1},
+  \qquad
+  \Pt{t}{t-1} = F\, \Pt{t-1}{t-1} F\tp + Q,
+  \label{eq:kf-predict}
+\end{equation}
+and the update step, on seeing $y_t$, is
+\begin{align}
+  v_t &= y_t - H\, \mt{t}{t-1}, &
+  S_t &= H\, \Pt{t}{t-1} H\tp + R, \label{eq:kf-innovation}\\
+  K_t &= \Pt{t}{t-1} H\tp S_t^{-1}, \label{eq:kf-gain}\\
+  \mt{t}{t} &= \mt{t}{t-1} + K_t v_t, &
+  \Pt{t}{t} &= (I - K_t H)\, \Pt{t}{t-1}. \label{eq:kf-update}
+\end{align}
+
+\guide{
+  \item Derive, do not assert. \eqref{eq:kf-predict} is
+    Lemma~\ref{lem:propagation} with $A = F$, $B = Q$. For
+    \eqref{eq:kf-innovation}--\eqref{eq:kf-update}, apply
+    Lemma~\ref{lem:joint} to the predictive distribution and then
+    Lemma~\ref{lem:conditioning}, and read off the blocks.
+  \item Name the pieces: $v_t$ the \emph{innovation}, $S_t$ its
+    covariance, $K_t$ the \emph{Kalman gain} \cite{kalman1960}.
+  \item Explain what the gain does: when the measurement is noisy
+    ($R$ large) the gain is small and we barely move; when the state is
+    uncertain ($\Pt{t}{t-1}$ large) the gain is large and we move a lot.
+    Check the two extreme cases explicitly, it is worth the lines.
+  \item Say that the filter is \emph{online}: each step uses only the
+    previous moments and the new measurement.
+  \item Note that the same formulas hold verbatim for time-varying
+    $F_t, Q_t, H_t, R_t$ -- same algebra, more subscripts.
+}
+
+\begin{algorithm}[h]
+\caption{The Kalman filter, as two alternating maps}
+\label{alg:kf}
+\begin{algorithmic}[1]
+  \State $(\mt{0}{0}, \Pt{0}{0}) \gets (m_0, P_0)$
+  \For{$t = 1, \dots, T$}
+    \State $(\mt{t}{t-1}, \Pt{t}{t-1}) \gets \textsc{Propagate}(\mt{t-1}{t-1}, \Pt{t-1}{t-1})$
+      \Comment{push through the dynamics}
+    \State $(\mt{t}{t}, \Pt{t}{t}) \gets \textsc{Assimilate}_{y_t}(\mt{t}{t-1}, \Pt{t}{t-1})$
+      \Comment{condition on the measurement}
+  \EndFor
+  \State \Return $\{(\mt{t}{t}, \Pt{t}{t})\}_{t=0}^{T}$
+\end{algorithmic}
+\end{algorithm}
+
+\guide{
+  \item Define the two maps of Algorithm~\ref{alg:kf} explicitly:
+    $\textsc{Propagate}: (m, P) \mapsto (Fm,\, FPF\tp + Q)$ and
+    $\textsc{Assimilate}_y: (m, P) \mapsto (m + K(y - Hm),\, (I-KH)P)$
+    with $K = PH\tp(HPH\tp + R)^{-1}$.
+  \item Splitting it this way is worth doing because the same two maps
+    reappear in the smoother and in the E-step of
+    Section~\ref{sec:parameters}.
+}
+
+\subsection{Prediction}\label{sec:prediction}
+
+Prediction needs no new algebra: with no measurement to assimilate, the
+filter is simply propagated forward. For $h \geq 1$,
+\begin{equation}
+  \mt{t+h}{t} = F\, \mt{t+h-1}{t},
+  \qquad
+  \Pt{t+h}{t} = F\, \Pt{t+h-1}{t} F\tp + Q,
+  \label{eq:forecast}
+\end{equation}
+started from the filtering moments $(\mt{t}{t}, \Pt{t}{t})$.
+
+\guide{
+  \item Keep this short -- it is a corollary, not a new method -- but do
+    not omit it, since Section~\ref{sec:tasks} promised three
+    tasks and this is the third.
+  \item Say what happens as $h$ grows: the mean relaxes towards the
+    stationary behaviour of $F$ and the covariance grows towards the
+    stationary covariance, if one exists. Connect this to the picture in
+    Section~3.3, where uncertainty grows between measurements.
+  \item Note the equivalent implementation view: predicting $h$ steps is
+    the same as filtering $h$ missing measurements.
+}
+
+\subsection{The RTS smoother}\label{sec:smoother}
+
+Starting from $\mt{T}{T}$ and $\Pt{T}{T}$, for $t = T-1, \dots, 1, 0$:
+\begin{align}
+  G_t &= \Pt{t}{t} F\tp \left( \Pt{t+1}{t} \right)^{-1}, \label{eq:rts-gain}\\
+  \mt{t}{T} &= \mt{t}{t} + G_t \left( \mt{t+1}{T} - \mt{t+1}{t} \right), \label{eq:rts-mean}\\
+  \Pt{t}{T} &= \Pt{t}{t} + G_t \left( \Pt{t+1}{T} - \Pt{t+1}{t} \right) G_t\tp. \label{eq:rts-cov}
+\end{align}
+The lag-one posterior cross-covariances, needed in
+Section~\ref{sec:parameters}, come from the same gains:
+\begin{equation}
+  P_{t,t+1\mid T} := \Cov(x_t, x_{t+1} \mid y_{1:T}) = G_t\, \Pt{t+1}{T}.
+  \label{eq:rts-cross}
+\end{equation}
+
+\guide{
+  \item Note the range: the recursion runs down to $t = 0$, not to
+    $t = 1$. The last step smooths the prior itself, giving
+    $\mt{0}{T}, \Pt{0}{T}$, and those are needed by \eqref{eq:m-step-initial}.
+    Running to $t=0$ also makes \eqref{eq:rts-cross} produce exactly $T$
+    cross-covariances, one for each pair $(x_{t-1}, x_t)$ with
+    $t = 1, \dots, T$, which is what the M-step sums over.
+  \item Derive \eqref{eq:rts-gain}--\eqref{eq:rts-cov} from the joint
+    distribution of $(x_t, x_{t+1})$ given $y_{1:t}$, conditioning on
+    $x_{t+1}$ and then averaging over the smoothed $x_{t+1}$. The Markov
+    property is what lets you condition on $y_{1:t}$ rather than
+    $y_{1:T}$ in the middle step -- say so explicitly, it is the one
+    subtle point in the derivation. Cite \cite{rauch1965}.
+  \item Explain the shape of \eqref{eq:rts-mean}: the correction is the
+    amount by which the future turned out to differ from what was
+    predicted, pushed back through $G_t$.
+  \item Note that the smoother reads only the filter's output, so one
+    forward pass serves both.
+  \item Check the two sanity properties and say why they must hold: at
+    $t = T$ the smoother equals the filter, and
+    $\Pt{t}{T} \preceq \Pt{t}{t}$ -- more data cannot widen the
+    posterior.
+}
+
+\subsection{Theoretical support}
+
+\guide{
+  \item State each claim precisely, then either prove it or cite it. Say
+    which you did; a report that blurs the two is weaker than one that
+    admits a citation.
+  \item \emph{Exactness}: the recursion returns the true conditional
+    distribution, not an approximation to it.
+  \item \emph{Batch equivalence}: the filtering distribution at time $t$
+    equals the posterior obtained by conditioning the whole joint
+    Gaussian of $(x_{1:t}, y_{1:t})$ in one step. This is both a theorem
+    and the basis of the numerical test in Section~\ref{sec:implementation}.
+  \item \emph{Optimality}: the filtering mean is the minimum
+    mean-squared-error estimator of $x_t$ given $y_{1:t}$.
+  \item \emph{Stability}: the effect of a wrong prior washes out as $t$
+    grows. State the conditions, cite \cite[Ch.~7--8]{sanzalonso2023}.
+  \item \emph{Likelihood}: the filter evaluates the likelihood exactly,
+    for free, by the prediction-error decomposition below. This is the
+    bridge to Section~\ref{sec:parameters}.
+}
+\begin{equation}
+  \log p(y_{1:T})
+  = \sum_{t=1}^{T} \log p(y_t \mid y_{1:t-1})
+  = -\tfrac{1}{2} \sum_{t=1}^{T}
+    \left[ k \log 2\pi + \log \lvert S_t \rvert + v_t\tp S_t^{-1} v_t \right].
+  \label{eq:loglik}
+\end{equation}
+
+\subsection{Computational cost}
+
+\guide{
+  \item Count the cost of one step and multiply: the expensive operations
+    are a $d \times d$ product and a $k \times k$ solve.
+  \item Contrast with the batch solution, which inverts a $Td \times Td$
+    matrix. The gap is the point of the whole algorithm, so state it as
+    a proposition and confirm it with timings in
+    Section~\ref{sec:implementation}.
+  \item Say what is linear in $T$ and what is not.
+}
+\begin{equation}
+  \underbrace{O\!\left(d^3 + k^3\right) \text{ per step}}_{\text{Kalman filter}}
+  \qquad\text{versus}\qquad
+  \underbrace{O\!\left((Td)^3\right)}_{\text{batch solution}} .
+  \label{eq:cost}
+\end{equation}
+
+\subsection{Worked examples}
+
+\guide{
+  \item Start with the scalar case $d = k = 1$, where every quantity can
+    be written out by hand. Do one step symbolically, so the reader sees
+    the gain as a ratio of variances.
+  \item Then the two-dimensional running example, with a figure: the true
+    path, the measurements, the filtered mean and a credible band.
+  \item Then a figure comparing filtering with smoothing on the same run,
+    which is the clearest way to show what the backward pass buys.
+}
+
+\begin{example}[The scalar filter]
+\guide{
+  \item Take $F = H = 1$, $Q = q$, $R = r$, $P_0 = p_0$, and write out one
+    step. The gain becomes $K = (p_0 + q)/(p_0 + q + r)$: a ratio of how
+    uncertain we are to how uncertain everything is.
+  \item Read off the two limits, $r \to 0$ and $r \to \infty$, and say
+    what each means.
+}
+\end{example}
+
+% =====================================================================
+\section{Parameter estimation}\label{sec:parameters}
+% =====================================================================
+
+\guide{
+  \item Open by dropping assumption (A4). Until now $F, Q, H, R$ were
+    given; in an application they are not, and the question becomes
+    whether we can learn them from the data, and how.
+  \item Say which of the two questions this answers: not ``what was the
+    state'', but ``what were the parameters''.
+  \item Warn about notation once more: the general theory below is
+    usually written with a latent $z$ and observed data; here the latent
+    object is the whole state path $x_{0:T}$ and the data is $y_{1:T}$.
+}
+
+\subsection{Latent variable models}
+
+\guide{
+  \item Set up the general problem before the state space one, because
+    the argument is general and the state space case is one instance.
+  \item We have a parameter $\theta$, a latent variable we model but do
+    not observe, observed data, and a tractable joint $p_\theta$.
+  \item State the premise that makes everything work: \emph{if we could
+    see the latent variable too, fitting $\theta$ would be easy} -- and
+    not just the plain MLE but a \emph{weighted} one, with any
+    non-negative weights. Keep that word, the weights are what appears
+    in the M-step.
+  \item The obstacle is the marginal: the integral over all latent paths.
+}
+\begin{equation}
+  \max_{\theta \in \Theta} \; \log p_\theta(y_{1:T})
+  = \log \left( \int p_\theta(x_{0:T}, y_{1:T}) \, dx_{0:T} \right).
+  \label{eq:mle}
+\end{equation}
+
+\guide{
+  \item Then note that for an LGSSM we are luckier than in general:
+    \eqref{eq:loglik} evaluates that integral exactly, so direct
+    numerical maximisation of the likelihood is available. Mention it as
+    the baseline against which EM should be compared.
+}
+
+\subsection{The idea: a simpler problem in more variables}
+
+\guide{
+  \item Give the idea in its plainest form first, with no probability in
+    sight. It is an optimisation trick, and EM is one instance of it.
+  \item Suppose we want $\min_x F(x)$ with $F$ complicated, and suppose
+    $F$ can be written as $F(x) = \min_y G(x,y)$ with $G$ simple. Then
+    minimising $F$ over $x$ is minimising $G$ over $(x,y)$: a harder
+    problem in more variables that is easier because $G$ is nicer.
+  \item Then alternate: fix $y$ and minimise over $x$, fix $x$ and
+    minimise over $y$. Neither half ever increases $G$.
+}
+\begin{equation}
+  F(x) = \min_y G(x,y)
+  \qquad\Longrightarrow\qquad
+  \min_x F(x) = \min_{x,\,y} G(x,y).
+  \label{eq:alternating}
+\end{equation}
+
+\begin{example}[The lasso]\label{ex:lasso}
+The lasso objective $\|Y - X\beta\|^2 + \lambda\|\beta\|_1$ is awkward
+because $\|\beta\|_1$ is not quadratic. But for any $\beta \in \R$,
+\begin{equation}
+  |\beta| = \min_{t > 0}\left\{ \frac{\beta^2}{2t} + \frac{t}{2} \right\},
+  \label{eq:abs-variational}
+\end{equation}
+so the problem becomes
+\begin{equation}
+  \min_{\beta \in \R^p} \; \min_{t \in \R^p_{>0}}
+  \left\{ \|Y - X\beta\|^2
+  + \frac{\lambda}{2} \sum_{j=1}^{p} \left( \frac{\beta_j^2}{t_j} + t_j \right) \right\}.
+  \label{eq:lasso-alternating}
+\end{equation}
+\end{example}
+
+\guide{
+  \item Prove \eqref{eq:abs-variational} by differentiating in $t$: the
+    optimum is $t = |\beta|$, which gives $|\beta|/2 + |\beta|/2$.
+  \item Then make the point of the example: for fixed $t$,
+    \eqref{eq:lasso-alternating} is ridge regression, solvable in closed
+    form; for fixed $\beta$, optimising $t$ is immediate. A problem with
+    no closed-form solution has become two that do.
+  \item Say why this example is here: it is \eqref{eq:alternating} with
+    no probability anywhere, and the same move produces EM below. It also
+    returns in Section~\ref{sec:ips}, where a sparsity penalty is placed
+    on an interaction network.
+}
+
+\subsection{The variational bound and the EM algorithm}
+
+For any density $q$ over the latent path, Jensen's inequality applied to
+the concave function $\log$ gives
+\begin{equation}
+  \log p_\theta(y_{1:T})
+  = \log \int q(x_{0:T}) \frac{p_\theta(x_{0:T}, y_{1:T})}{q(x_{0:T})} dx_{0:T}
+  \;\geq\; \int q \log \frac{p_\theta(x_{0:T}, y_{1:T})}{q}
+  =: \Fe(\theta, q),
+  \label{eq:free-energy}
+\end{equation}
+with equality exactly when $q$ is the posterior
+$p_\theta(x_{0:T} \mid y_{1:T})$, so that
+\begin{equation}
+  \max_{\theta} \log p_\theta(y_{1:T})
+  = \max_{\theta, \, q} \Fe(\theta, q).
+  \label{eq:free-energy-max}
+\end{equation}
+EM is alternating maximisation of $\Fe$: until convergence,
+\begin{align}
+  \text{E-step:} && q_j &= p_{\theta_{j-1}}(x_{0:T} \mid y_{1:T}),
+    \label{eq:e-step}\\
+  \text{M-step:} && \theta_j &= \arg\max_{\theta \in \Theta}
+    \int q_j(x_{0:T}) \log p_\theta(x_{0:T}, y_{1:T}) \, dx_{0:T}.
+    \label{eq:m-step}
+\end{align}
+
+\guide{
+  \item Explain the trick in \eqref{eq:free-energy}: multiply and divide
+    by $q$, recognise the result as an expectation over $x \sim q$, then
+    apply $\log \E[\,\cdot\,] \geq \E[\log \,\cdot\,]$, with equality iff
+    the argument is constant.
+  \item Point out that \eqref{eq:free-energy-max} is exactly
+    \eqref{eq:alternating}: a complicated function of few variables has
+    become a simpler function of more.
+  \item Say where the names come from: \eqref{eq:e-step} is an
+    \emph{expectation}, \eqref{eq:m-step} a \emph{maximisation}.
+  \item Say why each half is easy: given $\theta$, the optimal $q$ is
+    known outright, it is the posterior; given $q$, the objective is a
+    \emph{weighted joint maximum likelihood} problem, which is the thing
+    assumed tractable in Section~5.1.
+  \item Remark, as is worth remarking, that it is \emph{not} obvious a
+    priori that this works. Then give the argument: $\Fe$ cannot decrease
+    at either half-step, so the observed log-likelihood never decreases.
+    State clearly what this does and does not promise -- monotone, not
+    globally convergent, and the limit can be a local maximum.
+}
+
+\subsection{Example: EM for a Gaussian mixture}
+
+\guide{
+  \item Put a small, fully explicit example before the state space
+    algebra, so the reader has seen EM work once already.
+}
+
+Take $K$ clusters, a latent label $z \in \{1, \dots, K\}$ drawn
+uniformly, and cluster centres $\theta = (\mu_1, \dots, \mu_K)$, with
+\begin{equation}
+  p_\theta(z, x) = \tfrac{1}{K}\, \Nor(x; \mu_z, I).
+  \label{eq:gmm-model}
+\end{equation}
+Fixing $\theta$, the E-step is a ratio of densities, and fixing $q$, the
+M-step is a weighted average:
+\begin{equation}
+  q_{ik} = \frac{\Nor(x_i; \mu_k, I)}{\sum_{l=1}^{K} \Nor(x_i; \mu_l, I)},
+  \qquad
+  \hat{\mu}_k = \frac{\sum_{i=1}^{N} q_{ik}\, x_i}{\sum_{i=1}^{N} q_{ik}} .
+  \label{eq:gmm-em}
+\end{equation}
+
+\guide{
+  \item Derive \eqref{eq:gmm-em}: the M-step objective is
+    $\sum_i \sum_k q_{ik} \log \Nor(x_i; \mu_k, I)$, which is
+    $-\frac12 \sum_i \sum_k q_{ik}\|x_i - \mu_k\|^2$ up to constants, and
+    setting the derivative to zero gives the weighted mean.
+  \item Say what $q_{ik}$ means in words -- how strongly point $i$ is
+    attributed to cluster $k$ -- and note that these are exactly the
+    non-negative weights promised in Section~5.1.
+  \item One sentence on the relationship to $k$-means, if you want it:
+    $k$-means is what you get by forcing each $q_{ik}$ to be $0$ or $1$.
+}
+
+\subsection{EM for linear-Gaussian models}
+
+The complete-data log-likelihood factorises along the model:
+\begin{equation}
+  \log p_\theta(x_{0:T}, y_{1:T})
+  = \log \Nor(x_0; m_0, P_0)
+  + \sum_{t=1}^{T} \log \Nor(x_t; F x_{t-1}, Q)
+  + \sum_{t=1}^{T} \log \Nor(y_t; H x_t, R).
+  \label{eq:complete-data}
+\end{equation}
+Taking its expectation under $q_j$ leaves it depending on the smoothed
+moments only:
+\begin{equation}
+  L_j(\theta)
+  = \Fe\!\left(\theta,\;
+      \{ \mt{t}{T} \},\;
+      \{ \Pt{t}{T} \},\;
+      \{ P_{t,t+1 \mid T} \}\right),
+  \label{eq:e-step-lgssm}
+\end{equation}
+so the E-step is a Kalman filter followed by an RTS smoother. Writing
+\begin{equation}
+  S_{11} = \sum_{t=1}^{T} \left( \Pt{t}{T} + \mt{t}{T} \mt{t}{T}\tp \right),
+  \quad
+  S_{10} = \sum_{t=1}^{T} \left( P_{t-1,t \mid T}\tp + \mt{t}{T} \mt{t-1}{T}\tp \right),
+  \quad
+  S_{00} = \sum_{t=1}^{T} \left( \Pt{t-1}{T} + \mt{t-1}{T} \mt{t-1}{T}\tp \right),
+  \label{eq:suff-stats}
+\end{equation}
+the M-step is available in closed form:
+\begin{align}
+  F^{\ast} &= S_{10} S_{00}^{-1}, &
+  Q^{\ast} &= \tfrac{1}{T} \left( S_{11} - F^{\ast} S_{10}\tp \right), \label{eq:m-step-dynamics}\\
+  H^{\ast} &= \left( \sum_{t=1}^{T} y_t \mt{t}{T}\tp \right) S_{11}^{-1}, &
+  R^{\ast} &= \tfrac{1}{T} \sum_{t=1}^{T} \left[
+      \left(y_t - H^{\ast} \mt{t}{T}\right)\left(y_t - H^{\ast} \mt{t}{T}\right)\tp
+      + H^{\ast} \Pt{t}{T} H^{\ast\top} \right], \label{eq:m-step-measurement}\\
+  m_0^{\ast} &= \mt{0}{T}, &
+  P_0^{\ast} &= \Pt{0}{T}. \label{eq:m-step-initial}
+\end{align}
+
+\guide{
+  \item Derive \eqref{eq:suff-stats}: take the expectation of
+    \eqref{eq:complete-data} and collect terms. Explain why the lag-one
+    cross-covariances appear -- the dynamics term contains the product
+    $x_t x_{t-1}\tp$, and nothing else in the report produces it.
+  \item Make the key point explicitly, because it is the one thing a
+    reader is likely to get wrong: where a state appears \emph{linearly}
+    it is replaced by its smoothed mean, but where it appears
+    \emph{quadratically} it is replaced by the second moment, mean outer
+    mean \emph{plus} the smoothed covariance. Dropping that covariance
+    gives an algorithm that still runs and still looks plausible, and is
+    wrong.
+  \item Derive one of \eqref{eq:m-step-dynamics} in full as a weighted
+    least squares problem, and say the others follow the same way.
+  \item Say what is general and what is not: the E-step is the same
+    machinery whatever we are estimating, while the M-step depends on how
+    much of $(F, Q, H, R)$ is known and how much is being learned. Write
+    down the updates only for the parameters actually estimated, and
+    carry the rest through fixed.
+  \item Draw the loop these equations close: filtering feeds parameter
+    estimation, which feeds smoothing, which feeds filtering. A small
+    figure of that cycle would be worth including.
+  \item Mention identifiability: $F$ and $H$ are determined only up to a
+    similarity transform, since $(F, H, x)$ and
+    $(AFA^{-1}, HA^{-1}, Ax)$ give the same law for $y$. So fix one of
+    them in practice.
+}
+
+\subsection{Misspecification and filter stability}
+
+\guide{
+  \item Ask the practical question: what if the parameters we filter with
+    are not the ones that generated the data?
+  \item Say how it will be studied -- an experiment, not only a theorem:
+    simulate under one model, filter under another, and measure the
+    damage with the diagnostics of Section~\ref{sec:implementation}.
+  \item Note which diagnostics notice misspecification and which do not.
+    Point estimates can look reasonable while the error bars are badly
+    wrong, which is exactly what NEES detects and RMSE does not.
+}
+
+The quantitative form of the question is whether a small error in the
+parameters implies a small error in the filtered state:
+\begin{equation}
+  \lVert F - F_{\ast} \rVert \leq \varepsilon
+  \quad \overset{?}{\Longrightarrow} \quad
+  \lVert m_t - m_{t,\ast} \rVert \leq \varepsilon' .
+  \label{eq:stability}
+\end{equation}
+
+% =====================================================================
+\section{Implementation and numerics}\label{sec:implementation}
+% =====================================================================
+
+\subsection{Design of the codebase}
+
+\guide{
+  \item Describe what was built and the one design decision behind it:
+    rather than code each example separately, implement \emph{any} LGSSM
+    once, and let every example and extension call it.
+  \item The interface: given $(F, Q, H, R, m_0, P_0, y_{1:T})$, with the
+    constraints checked, return the filtering and smoothing
+    distributions and the likelihood.
+  \item Say what the code handles beyond the basic case: time-varying
+    parameters, missing measurements, a known drift.
+  \item Give the repository URL and the commit the reported results come
+    from, so the numbers can be reproduced.
+  \item Keep this short and factual. The reader wants to know what it
+    does, not to read the source.
+}
+
+\subsection{Numerical variants}
+
+\guide{
+  \item Explain the problem first: in exact arithmetic \eqref{eq:kf-update}
+    is fine, but in floating point the covariance can lose symmetry and
+    eventually positive definiteness, and a negative variance makes the
+    run meaningless.
+  \item Then the Joseph form below: algebraically identical, but a sum of
+    two terms of the form $MM\tp$, so positive semi-definite by
+    construction. Say what it costs.
+  \item Then the square-root filter in a sentence or two: propagate a
+    factor $C$ with $P = CC\tp$, so $P$ cannot fail to be positive
+    semi-definite. Cite rather than derive.
+  \item Say which is the default in the code and why.
+}
+\begin{equation}
+  \Pt{t}{t} = (I - K_t H) \Pt{t}{t-1} (I - K_t H)\tp + K_t R K_t\tp
+  \qquad \text{(Joseph form)}.
+  \label{eq:joseph}
+\end{equation}
+
+\subsection{Validation}
+
+\guide{
+  \item Present the tests as evidence for the claims of
+    Section~\ref{sec:methods}, in the same order, and say which claim
+    each one supports.
+  \item \textbf{Exactness.} Compare against the batch posterior, which is
+    computed by conditioning one dense joint Gaussian and shares no code
+    with the recursion. Report the agreement. Make the point that testing
+    a recursion against another recursion would prove much less.
+  \item \textbf{Accuracy.} RMSE of the filter and the smoother against
+    the true simulated state, on the running examples. Expect the
+    smoother to win, and say why.
+  \item \textbf{Calibration.} Coverage of credible intervals, and NEES.
+    Define both, and give the acceptance interval for the NEES test,
+    citing \cite{barshalom2001}.
+  \item \textbf{Scalability and robustness.} Run time as $d$ and $k$
+    grow, against the predicted scaling \eqref{eq:cost}; then missing
+    measurements and time-varying models.
+}
+\begin{equation}
+  \epsilon_t = \left(x_t - \mt{t}{t}\right)\tp \Pt{t}{t}^{-1} \left(x_t - \mt{t}{t}\right)
+  \;\sim\; \chi^2_d ,
+  \qquad
+  v_t\tp S_t^{-1} v_t \;\sim\; \chi^2_k .
+  \label{eq:nees-nis}
+\end{equation}
+
+\guide{
+  \item Explain the difference between the two quantities in
+    \eqref{eq:nees-nis} and when each is usable: the first needs the true
+    state, so it exists only in simulation; the second needs only the
+    measurements, so it is the check available on real data. Every
+    extension that touches real data will need the second one.
+  \item A filter that reports $\epsilon_t$ much larger than $d$ is
+    overconfident: its covariances are too small for the errors it is
+    actually making.
+}
+
+\subsection{Simulation study}
+
+\guide{
+  \item Collect the figures and tables here, each with a sentence saying
+    what it shows.
+  \item Suggested: true path with filtered and smoothed estimates and
+    their bands; filtering versus smoothing uncertainty over time; a
+    run-time plot against $d$ with the predicted slope; a NEES plot with
+    its acceptance interval, for a correct and a misspecified filter;
+    and the log-likelihood increasing along the EM iterations.
+}
+
+% =====================================================================
+\section{Individual extensions}
+% =====================================================================
+
+\guide{
+  \item Each author writes their own subsection. Keep a common shape:
+    model, data, what was done, what was found.
+}
+
+\subsection{Pairs trading with state space models (Aseem Kulkarni)}
+
+\subsection{Interacting particle systems (Victor Sze)}\label{sec:ips}
+
+Each of $N$ agents has its own state $x^i_t \in \R^{d}$, and the agents
+influence one another through an \emph{interaction network} $B$:
+\begin{equation}
+  x^i_t = A_i\, x^i_{t-1} + \sum_{j \neq i} B_{ij}\, x^j_{t-1} + q^i_t,
+  \qquad i = 1, \dots, N.
+  \label{eq:ips}
+\end{equation}
+Stacking the agents into $x_t = (x^1_t, \dots, x^N_t) \in \R^{Nd}$ turns
+\eqref{eq:ips} into a single LGSSM of dimension $Nd$,
+\begin{equation}
+  x_t = \mathbf{M}\, x_{t-1} + q_t,
+  \qquad
+  \mathbf{M} =
+  \begin{pmatrix}
+    A_1 & B_{12} & \cdots & B_{1N}\\
+    B_{21} & A_2 & \cdots & B_{2N}\\
+    \vdots & & \ddots & \vdots\\
+    B_{N1} & B_{N2} & \cdots & A_N
+  \end{pmatrix},
+  \label{eq:ips-stacked}
+\end{equation}
+so the methods of Section~\ref{sec:methods} apply unchanged.
+
+\guide{
+  \item Say what $B_{ij}$ \emph{means}: the strength with which agent $j$
+    influences agent $i$ at the next step. $B_{ij} = 0$ says agent $j$
+    has no direct effect on agent $i$. The matrix is not symmetric in
+    general -- influence can run one way.
+  \item Note the cost problem this creates: the stacked model has
+    dimension $Nd$, so a general Kalman filter step costs
+    $O\!\left((Nd)^3\right)$, cubic in the number of agents.
+}
+
+\paragraph{Mean-field coupling, and the decoupled filter.}
+A special case is coupling through the group average
+$\bar{x}_{t-1} = \frac{1}{N}\sum_j x^j_{t-1}$, that is $A_i = A$ and
+$B_{ij} = B/N$ for every pair:
+\begin{equation}
+  x^i_t = A\, x^i_{t-1} + B\, \bar{x}_{t-1} + q^i_t .
+  \label{eq:ips-meanfield}
+\end{equation}
+
+\guide{
+  \item Show that changing coordinates to the group average and the
+    deviations from it block-diagonalises $\mathbf{M}$, so the
+    $Nd$-dimensional filter splits into independent $d$-dimensional
+    filters. State the result as a proposition and prove it.
+  \item Then state the payoff precisely: the same exact answer at a cost
+    linear in $N$ rather than cubic. Confirm it with timings, reusing the
+    scaling experiment of Section~\ref{sec:implementation}.
+  \item Be clear that this is an exact reformulation, not an
+    approximation -- that is what makes it worth doing.
+}
+
+\paragraph{Learning the interaction network.}
+When $A$ and $B$ are not known, they are parameters to be estimated, and
+Section~\ref{sec:parameters} applies with $\theta = (A, B)$. Two levels:
+
+\guide{
+  \item \textbf{Simple starting point: fix the network a priori.} Set
+    $B_{ij} = 0$ for pairs that cannot plausibly interact -- agents far
+    apart, or in unrelated roles. This is dimension reduction decided in
+    advance: fewer parameters to estimate and a sparser $\mathbf{M}$.
+    Say how you chose which entries to zero, and admit that the choice is
+    an assumption.
+  \item \textbf{More advanced: learn the network from the data.} Estimate
+    $(A, B)$ by maximum likelihood with a penalty on $\{B_{ij}\}$ that
+    encourages sparsity, so the data decides which interactions exist
+    rather than you. Write the objective as below.
+  \item Connect the two sections: the penalised M-step is
+    Example~\ref{ex:lasso} again -- a sparsity penalty handled by the
+    same alternating argument that produced EM in the first place. That
+    link is worth making explicitly, because it is the reason both
+    appear in this report.
+  \item Say what you will compare: the a priori network against the
+    learned one, on recovery of the true $B$ in simulation and on fit in
+    the application.
+}
+\begin{equation}
+  \hat{\theta}
+  = \arg\max_{\theta = (A, B)}
+    \left\{ \log p_\theta(y_{1:T}) - \lambda \sum_{i \neq j} \lVert B_{ij} \rVert_1 \right\}.
+  \label{eq:ips-sparse}
+\end{equation}
+
+\paragraph{Application.}
+
+\guide{
+  \item Name the dataset here, and state what an agent is, what the state
+    $x^i_t$ is, and what is actually measured. Two candidates, to be
+    settled:
+  \item \textbf{Football.} Agents are the $11$ players of a team,
+    $x^i_t$ is position and velocity on the pitch, and the measurement is
+    the tracking data. The a priori network comes from playing position:
+    set $B_{ij} = 0$ for players who are far apart or in unrelated roles.
+    Note that this is a different dataset and question from
+    Section~7.3, which values players rather than tracking them.
+  \item \textbf{Traffic.} Agents are vehicles or road sensors, $x^i_t$ is
+    speed or flow, and the measurement is the loop-detector or probe
+    data. The a priori network comes from the road topology: only
+    adjacent segments interact directly.
+  \item Whichever is chosen, say early what is hidden and what is
+    observed, and check the data is actually obtainable before building
+    anything on it.
+}
+
+\subsection{Tracking footballers' market values (Nigel Prem Lim)}
+
+\subsection{Time-varying market beta (Lozko Pilev)}
+
+% =====================================================================
+\section{Conclusion}
+% =====================================================================
+
+\guide{
+  \item What was derived, what was built, what the study showed.
+  \item What the linear-Gaussian assumption bought, and what it cost.
+  \item One paragraph on where this goes next: nonlinear models, high
+    dimensions, approximate filters.
+}
+
+% =====================================================================
+\section*{Division of work}
+\addcontentsline{toc}{section}{Division of work}
+
+\guide{
+  \item State who wrote which sections and who did which parts of the
+    implementation. Sections~1--6 are joint work; Section~7 is
+    individual, one subsection each.
+  \item If the unit requires a declaration of the use of AI tools, this
+    is the place for it.
+}
+
+% =====================================================================
+\begin{thebibliography}{9}
+
+\bibitem{barshalom2001}
+Bar-Shalom, Y., Li, X.~R. and Kirubarajan, T. (2001).
+\textit{Estimation with Applications to Tracking and Navigation}.
+New York: Wiley.
+
+\bibitem{kalman1960}
+Kalman, R.~E. (1960).
+A new approach to linear filtering and prediction problems.
+\textit{Journal of Basic Engineering}, 82(1), 35--45.
+
+\bibitem{rauch1965}
+Rauch, H.~E., Tung, F. and Striebel, C.~T. (1965).
+Maximum likelihood estimates of linear dynamic systems.
+\textit{AIAA Journal}, 3(8), 1445--1450.
+
+\bibitem{sanzalonso2023}
+Sanz-Alonso, D., Stuart, A.~M. and Taeb, A. (2023).
+\textit{Inverse Problems and Data Assimilation}.
+Cambridge: Cambridge University Press.
+
+\bibitem{sarkka2023}
+S\"{a}rkk\"{a}, S. and Svensson, L. (2023).
+\textit{Bayesian Filtering and Smoothing}, 2nd edn.
+Cambridge: Cambridge University Press.
+
+\end{thebibliography}
+
+\end{document}

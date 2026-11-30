@@ -83,6 +83,36 @@ def test_recovers_the_transition_matrix():
     assert result.model.F[0, 0] == pytest.approx(0.7, abs=0.05)
 
 
+def test_em_reaches_the_direct_numerical_maximum():
+    """EM against the baseline it is supposed to be compared with.
+
+    For a linear-Gaussian model the filter evaluates log p(y_1:T) exactly,
+    so the maximiser can be found by brute force over a grid -- no EM
+    anywhere in it.  EM has no excuse for landing on anything worse, and
+    should land on the same place.  This is the one check that the
+    algorithm solves the problem it claims to, rather than merely
+    improving monotonically on wherever it started.
+    """
+    _, obs = simulate(scalar_model(F=1.0, Q=0.3, R=1.0), 120,
+                      np.random.default_rng(99))
+
+    grid = np.geomspace(0.05, 3.0, 21)
+    surface = np.array([
+        [kalman_filter(scalar_model(F=1.0, Q=q, R=r), obs).loglik for q in grid]
+        for r in grid
+    ])
+    best_r, best_q = np.unravel_index(np.argmax(surface), surface.shape)
+
+    fit = fit_em(scalar_model(F=1.0, Q=1.0, R=1.0), obs, estimate=("Q", "R"),
+                 max_iter=500, tol=1e-10)
+
+    # No point on the grid beats EM ...
+    assert fit.loglik[-1] >= surface[best_r, best_q]
+    # ... and EM settles within one grid cell of the best of them.
+    cell = grid[1] / grid[0] - 1.0
+    assert fit.model.Q[0, 0] == pytest.approx(grid[best_q], rel=cell)
+    assert fit.model.R[0, 0] == pytest.approx(grid[best_r], rel=cell)
+
 # ---------------------------------------------------------------------------
 # the M-step, against least squares on known states
 # ---------------------------------------------------------------------------

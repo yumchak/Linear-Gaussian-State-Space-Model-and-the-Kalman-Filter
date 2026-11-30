@@ -170,6 +170,42 @@ def test_nees_rejects_an_overconfident_filter(walk):
     assert values.mean() > high
 
 
+def test_rmse_barely_notices_what_nees_rejects(walk):
+    """Why two diagnostics are needed and not one.
+
+    Filter with a Q four times too small.  The tracking error grows a
+    little, because a gain that is somewhat wrong still points the right
+    way; the reported uncertainty becomes indefensible.  RMSE would wave
+    this through and NEES does not, which is the whole argument for
+    measuring calibration separately from accuracy.
+    """
+    overconfident = LGSSM(
+        F=walk.F, Q=walk.Q / 4.0, H=walk.H, R=walk.R, m0=walk.m0, P0=walk.P0
+    )
+    n_runs, n_steps = 150, 40
+
+    errors = {}
+    for name, model in (("correct", walk), ("overconfident", overconfident)):
+        rng = np.random.default_rng(5)
+        values = np.empty(n_runs)
+        for run in range(n_runs):
+            states, obs = simulate(walk, n_steps, rng)
+            values[run] = rmse(kalman_filter(model, obs).means, states[1:])
+        errors[name] = values.mean()
+
+    low, high = consistency_interval(walk.dim_x, n_runs)
+    correct = monte_carlo_nees(walk, n_steps, n_runs,
+                               rng=np.random.default_rng(6))
+    wrong = monte_carlo_nees(walk, n_steps, n_runs,
+                             filter_model=overconfident,
+                             rng=np.random.default_rng(6))
+
+    # NEES separates the two decisively ...
+    assert low <= correct.mean() <= high
+    assert wrong.mean() > high
+    # ... while the accuracy cost is under a fifth, which nothing would flag.
+    assert errors["overconfident"] < 1.2 * errors["correct"]
+
 def test_smoothed_estimates_are_calibrated_too(walk):
     values = monte_carlo_nees(
         walk, n_steps=20, n_runs=200, rng=np.random.default_rng(3), smooth=True
