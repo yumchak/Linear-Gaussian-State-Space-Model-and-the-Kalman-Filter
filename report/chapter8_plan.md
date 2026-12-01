@@ -1,250 +1,403 @@
-# Chapter 8 — detailed plan
+# Chapter 8 — Modelling coordination in a football back four
 
-Interacting particle systems (Victor Sze). Revised 30 November 2026.
+Victor Sze. Revised 1 December 2026.
 
-**Research question.** How does coordination between neighbouring
-defenders change when their team is in possession versus out of it? And
-after a turnover, is faster closing of the gap between the two defenders
-nearest the ball associated with less forward progress by the opponent?
+**Main question.** Does a defender's movement depend on the positions of
+neighbouring defenders differently when their team is in possession
+versus out of possession?
 
-Two aims. The mathematical one is to fit the interacting-player model and
-compare a network chosen in advance against one learned from data. The
-football one is to study the same defensive unit across possession phases
-and relate its movement to what happens next.
+**Football performance question.** After the team loses the ball, is
+faster closing of the ball-side defensive gap associated with less
+forward progress by the opponent?
 
----
-
-## 1. The model
-
-Each defender $i$ has hidden position $p^{(i)}_t \in \mathbb{R}^2$ and
-velocity $v^{(i)}_t \in \mathbb{R}^2$. Following the supervisor's
-whiteboard form:
-
-$$p^{(i)}_t = p^{(i)}_{t-1} + \Delta t\, v^{(i)}_{t-1} + \varepsilon^{(i)}_{p,t}$$
-
-$$v^{(i)}_t = v^{(i)}_{t-1} + \Delta t \sum_{j \neq i} \beta_{ij}\bigl(p^{(j)}_{t-1} - p^{(i)}_{t-1}\bigr) + \varepsilon^{(i)}_{v,t}$$
-
-$$y^{(i)}_t = p^{(i)}_t + \eta^{(i)}_t$$
-
-**One scalar per directed arrow**, shared across both pitch coordinates,
-multiplying the *relative* position. A positive $\beta_{\mathrm{LCB},\mathrm{LB}}$
-means the left-back's relative position contributes an acceleration
-towards the left-back in the left centre-back's equation. Both players may
-be responding to the ball, so read a coefficient as a movement
-association, not a cause.
-
-Stacked state: 16 components. Observed per frame: 8. Shared
-position-process, velocity-process and observation-noise variances to
-begin with. $\Delta t$ fixed from the sampling rate. Main specification
-has $d = 1$; damping is a labelled model variation, not the default.
-
-### Why this is equation (8.3), not a departure from it
-
-`main.tex` writes the general form, $B_{ij}$ as a $d \times d$ block and a
-penalty $\lambda\sum_{i\neq j}\lVert B_{ij}\rVert_1$. The scalar model is
-that, restricted: if $B_{ij}$ is determined by one scalar it has exactly
-two non-zero entries, both $\Delta t\,\beta_{ij}$, so
-
-$$\lambda\sum_{i \neq j}\lVert B_{ij}\rVert_1 = 2\Delta t\,\lambda\sum_{i \neq j}|\beta_{ij}|.$$
-
-The two penalties agree up to a rescaling of $\lambda$. Adopting the
-scalar form specialises the report's equation rather than contradicting
-it, and the $-\Delta t\,\beta_{ij}$ terms land in the diagonal block
-automatically, which is what keeps the model physical.
-
-### Three consequences, all good
-
-- **12 free weights**, not 192. Identifiable from a few thousand frames.
-- **The balancing term is automatic.** Relative position cannot produce
-  the runaway feedback that an unbalanced block can.
-- **No stability constraint.** The model has a translation mode with
-  eigenvalue exactly 1 — shift every player by the same vector and every
-  gap, and so every force, is unchanged. $\rho(M) = 1$ is correct
-  construction, and requiring $\rho(M) < 1$ would reject a valid model.
+The **six-link back-four model** is the centre of the chapter. It follows
+Sam's whiteboard, gives every coefficient a tactical reading, and lets the
+same players be compared across possession phases. The synthetic and
+lasso experiments answer a supporting question: how reliably can those
+interactions be estimated, and what happens if the data are allowed to
+choose the neighbours?
 
 ---
 
-## 2. Three interaction networks
+## 1. The model, as on Sam's board
 
-| Model | Interactions allowed | Free weights per phase | Estimation |
+For defender $i$: true position $X^i_t \in \mathbb{R}^2$, velocity
+$V^i_t \in \mathbb{R}^2$, observed tracking position $Y^i_t \in \mathbb{R}^2$.
+One defender's hidden state is $(X^i_t, V^i_t) \in \mathbb{R}^4$.
+
+$$X^i_t = X^i_{t-1} + \Delta t\, V^i_{t-1} + \varepsilon^i_{x,t},
+\qquad \varepsilon^i_{x,t} \sim \mathcal{N}(0, \sigma_x^2 I_2)$$
+
+$$V^i_t = V^i_{t-1} + \Delta t \sum_{j \neq i} A_{ij}\bigl(X^i_{t-1} - X^j_{t-1}\bigr) + \varepsilon^i_{v,t},
+\qquad \varepsilon^i_{v,t} \sim \mathcal{N}(0, \sigma_v^2 I_2)$$
+
+$$Y^i_t = X^i_t + \varepsilon^i_{y,t},
+\qquad \varepsilon^i_{y,t} \sim \mathcal{N}(0, \sigma_y^2 I_2)$$
+
+Errors independent across players, times and noise types in the baseline.
+A back four gives a **16-dimensional hidden state** and **8 observed
+coordinates per frame**.
+
+### Sign convention — fixed, and it matters everywhere
+
+The arrow is $j \to i$: player $j$'s position enters player $i$'s velocity
+equation. Because Sam writes the difference as $X^i - X^j$, **attraction
+is a negative coefficient.**
+
+$$A_{\mathrm{LCB},\mathrm{LB}} < 0 \;\Longleftrightarrow\;
+\text{the left-back's position contributes acceleration \emph{towards} the left-back.}$$
+
+Illustratively: if the left-back is 10 m to the left of the left
+centre-back and $A_{\mathrm{LCB},\mathrm{LB}} = -0.2\,\mathrm{s}^{-2}$,
+that term contributes $2\,\mathrm{m/s^2}$ to the left, changing the
+modelled velocity by $0.4\,\mathrm{m/s}$ over one step at 5 Hz. The
+player's actual movement also depends on existing velocity, the other
+neighbour and noise.
+
+**Either sign can be tactical coordination.** A full-back moving out to
+press while the centre-back covers inside is a reason a *positive*
+coefficient could be meaningful. Do not treat negative as "good".
+
+(Conversion from the earlier draft of this plan: $A_{ij} = -\beta_{ij}$.
+The arrow direction is unchanged; only the sign moves.)
+
+### The four models
+
+| | Allowed links | Free weights | Purpose |
+| --- | --- | ---: | --- |
+| **M0** Independent | all $A_{ij} = 0$ | 0 | how well does each defender's own motion predict his next position? |
+| **M1** Adjacent, pooled | LB↔LCB, LCB↔RCB, RCB↔RB | 6 | local coordination, with the links specified in advance |
+| **M2** Learned, pooled | all 12 directed links among the four | 12 | which links do the data support? |
+| **M3** Adjacent, possession-specific | M1's six arrows, separate in/out weights | 12 | **the main question** |
+
+Each also carries $\sigma_x^2, \sigma_v^2, \sigma_y^2$, initially shared
+across players and phases. **M3 against M1 is the headline comparison.**
+M2 against M1 answers a different question about choosing neighbours.
+
+---
+
+## 2. The estimator — fix it before interpreting any arrow
+
+Write the stacked transition as
+
+$$M(A) = M_0 + \sum_{i \neq j} A_{ij} E_{ij},$$
+
+with $M_0$ holding the constant-velocity dynamics. For the arrow
+$j \to i$, the pattern $E_{ij}$ adds $+\Delta t I_2$ from player $i$'s own
+position into his velocity and $-\Delta t I_2$ from player $j$'s position
+into that same velocity. **One scalar controls both coordinates and both
+signs.**
+
+A zero mask cannot express this — it says only *where* entries are
+allowed, not that they are tied. `fit_network` currently estimates free
+permitted entries, so it needs this structured parametrisation.
+
+**E-step.** Joint Kalman filter and RTS smoother. Keep the smoothed
+means, second moments and **lag-one cross-moments** — the last because the
+velocity residual contains states at both $t$ and $t-1$.
+
+**M-step.** With the noise covariance held fixed for the coefficient
+update, the objective is
+
+$$\min_a \;\; \tfrac12 a^\top G a - h^\top a + \lambda \sum_k |a_k|,$$
+
+where $a$ lists the allowed $A_{ij}$. For M1 and M3 set $\lambda = 0$ and
+solve the quadratic. For M2 use coordinate descent to a recorded
+tolerance. Update the three noise variances from the expected squared
+residuals, accounting for smoother uncertainty.
+
+$\lVert h\rVert_\infty$ is the exact threshold above which every
+coefficient is zero, which sets the scale of the $\lambda$ grid for a
+fixed M-step. The final $\lambda$ is chosen on validation passages.
+
+### Relation to equation (8.3)
+
+A block fixed by one scalar has two non-zero entries, each $\Delta t A_{ij}$,
+so $\lVert B_{ij}\rVert_1 = 2\Delta t\,|A_{ij}|$ and the penalties agree up
+to rescaling $\lambda$ by $2\Delta t$.
+
+**But state the restriction precisely.** The $+\Delta t A_{ij}$ terms land
+in the *diagonal* block, so the diagonal is not merely unpenalised — it is
+**tied** to the off-diagonals. Equation (8.3) assumes a free diagonal.
+This is (8.3) restricted to a subspace in which the diagonal is determined
+by the off-diagonal entries. Confirm the norm and the permitted diagonal
+structure in `main.tex` before claiming equivalence in the report.
+
+### Three implementation tests
+
+1. **Direction and sign.** Two players at known positions, zero initial
+   velocity, zero noise, only $A_{12} < 0$ active. Player 1 must
+   accelerate towards player 2; player 2 must keep his velocity.
+2. **Translation.** Add the same vector to every position. The predicted
+   velocity changes must be identical.
+3. **Optimisation.** At $\lambda = 0$ the coefficient update must match
+   the direct least-squares solution on a full-rank example. At large
+   $\lambda$ every allowed coefficient must go to zero.
+
+---
+
+## 3. Stability — measured, not assumed
+
+The relative-position form does **not** make the model stable. For a
+Laplacian eigenvalue $\mu > 0$ the mode is $1 \pm i\Delta t\sqrt{\mu}$, so
+
+$$|\lambda| = \sqrt{1 + \Delta t^2 \mu} > 1 .$$
+
+Explicit Euler on an undamped oscillator always grows. Measured on the
+adjacent chain with $A_{ij} = -0.2$ and $\Delta t = 0.2$:
+
+| $d$ | translation mode | max relative mode | growth over 10 s (50 steps) |
 | --- | --- | --- | --- |
-| **Independent** | none; each defender follows his own motion | 0 | EM for the noise parameters |
-| **Adjacent** | LB ↔ LCB, LCB ↔ RCB, RCB ↔ RB | 6 | EM with the links fixed in advance |
-| **Learned** | all 12 directed links among the four | 12 | penalised EM, $\ell_1$ on the weights |
+| **1.00** (Sam's board) | 1.000000 | **1.013565** | **×1.96** |
+| 0.99 | 1.000000 | 1.008620 | ×1.54 |
+| **0.95** | 1.000000 | **0.988592** | ×0.56 |
 
-**The adjacent network is the main football model.** It is what lets the
-chapter ask whether the left centre-back responds differently to the
-left-back when the team loses the ball. Each direction is estimated
-separately; there is no symmetry assumption.
+Two things not to overstate:
 
-The learned network answers a different question — do the data support a
-*different* set of neighbours from the ones chosen by role? Synthetic
-recovery is what says how much to trust its answer.
+- **×1.96 in ten seconds is not harmless.** It is the fastest mode's
+  amplitude nearly doubling. It warrants a plot of simulated gaps and
+  speeds, not a footnote. Independent short passages limit how long the
+  growth compounds, which is *why* the simulation design below uses many
+  ten-second passages rather than one long run.
+- **$d = 0.95$ is not "stable over any length" either.** Every *relative*
+  mode is strictly below one for this network — check it for any other
+  network before saying so — but the translation mode is exactly 1, so
+  process noise still lets the whole line drift.
 
----
-
-## 3. Validation
-
-### 3.1 Synthetic network recovery
-
-Simulate four players with known interactions: the two directed links
-between the centre-backs active, the other ten zero. Sampling at 5 Hz,
-$T \in \{250, 500, 1000, 2000\}$, ten replications per length.
-
-Report coefficient error, edge precision and recall, and a regularisation
-path. **Select $\lambda$ without using the planted edge labels.**
-
-Check the simulated separations and velocities stay plausible over the
-intended horizon — a passage, not a half. With $d = 1$ nothing acts on the
-whole line's velocity, so it random-walks; that is physically right for
-players on a pitch but it does drift over long stretches.
-
-### 3.2 Mean-field verification
-
-Keep the stacked-versus-decoupled comparison as a separate *mathematical*
-experiment. State the assumptions under which the two agree, rerun the
-numerical checks, report the observed error and the runtime.
-
-**Use the stacked filter for the four-player football network** unless the
-decoupling assumptions are shown to hold there too — a back four with
-role-specific neighbours is not mean-field coupled.
+**Decision:** keep Sam's $d = 1$ as the main specification, report the
+finite-horizon growth explicitly, and run $d = 0.95$ as a labelled
+sensitivity check. Compare simulated gaps and speeds under both on the
+same ten-second horizon, so there is evidence about whether the numerical
+growth matters at the timescale of the football question.
 
 ---
 
-## 4. The football data
+## 4. Football feasibility — do this *alongside* the estimator
 
-Choose between Metrica and IDSSE after checking that the *same match*
-provides synchronised player tracks, ball tracks and events. The
-feasibility test is three questions: can the back four be identified, can
-possession be labelled reliably, and are there enough usable losses of
-possession for the performance analysis?
+Synthetic recovery cannot tell you whether the dataset contains enough
+identifiable turnovers.
 
-- Convert to metres, orient attacks consistently.
-- **Keep pitch coordinates**, so a collective retreat towards goal stays
-  visible. (Centroid coordinates would hide exactly the movement of
-  interest.)
-- 5 Hz as the starting analysis rate.
-- Split at stoppages, substitutions and formation changes.
-- **Keep the filter running through a live turnover**, so the last
-  in-possession frame connects naturally to the first out-of-possession
-  one.
-- Record disputed possessions and short spells explicitly. An immediate
-  regain is a meaningful defensive outcome, not noise.
+1. **Inspect one match and one clear loss of possession.** Plot the ball
+   and the four defenders from a few seconds before to a few seconds
+   after. Check identities, pitch dimensions, attacking direction, and
+   agreement between event time and tracking time.
+2. **Identify back-four passages.** Record who played each role, how roles
+   were assigned, and when substitutions or shape changes make the labels
+   unreliable. **Keep role identities fixed within a passage** —
+   re-sorting players by horizontal position each frame can silently swap
+   two defenders during exactly the movement being studied.
+3. **Define possession from the focal team's perspective.** Document the
+   handling of disputed touches, loose balls, stoppages and restarts.
+   Preserve the state trajectory across clear live turnovers.
+4. **Metres and seconds.** 5 Hz, so $\Delta t = 0.2$ s. **Keep absolute
+   pitch coordinates** and orient the pitch consistently — subtracting the
+   back-four centroid every frame would remove the collective retreat that
+   may be the thing worth describing.
+5. **Count usable events.** Per team and match: back-four minutes, minutes
+   in and out of possession, clear open-play losses, regains within two
+   seconds, and events with measurable later progression.
 
----
-
-## 5. The football analysis
-
-| Question | Comparison | What it tells us |
-| --- | --- | --- |
-| Do interactions help describe movement? | independent vs adjacent vs learned, on the same held-out passages, by one-step predictive log-likelihood | whether teammate positions improve movement prediction, and whether learning extra links adds anything |
-| Does coordination change with possession? | one pooled six-link model, then six-link with separate $\beta^{\text{in}}_{ij}$ and $\beta^{\text{out}}_{ij}$; observed labels, noise shared across phases initially | how each directed pair changes, and whether the split improves held-out fit |
-| Does gap closure relate to performance? | at each open-play loss take the adjacent pair whose midpoint is nearest the ball, hold it fixed, measure lateral gap closure in the first two seconds, then opponent forward progression over seconds two to eight | whether faster early closure goes with slower subsequent progression in comparable situations |
-
-For the third: record the starting gap and the turnover location — a pair
-already close together has little room to narrow. Report regains within
-two seconds separately. Use only information available by second two to
-estimate early closure. **If usable turnovers are few, show the individual
-events with two contrasting pitch plots and present it as a case study**
-rather than a regression.
-
-Whole passages for training, validation and test. Tune $\lambda$ on
-validation passages, compare final models on untouched ones. Sensitivity
-check: add observed ball position as an input to each defender's equation
-and see how the teammate coefficients move.
+**First deliverable: one annotated turnover pitch plot and one
+feasibility table.** That is enough to choose the dataset before building
+the pipeline.
 
 ---
 
-## 6. Code
+## 5. Experiment 1 — recover a known network in simulation
+
+Can the estimator recover magnitudes when the links are known? Can it
+discover the links when all twelve are candidates?
+
+- **Generate.** Four players, only the two centre-back arrows active, with
+  **distinct** negative values in the two directions so a transposed
+  implementation is detectable. Record the planted values, the three noise
+  variances, initial positions and velocities, and $\Delta t$.
+- **Vary the data.** 50 transitions per passage at 5 Hz, then 5, 10, 20
+  and 40 independent passages — 250 to 2000 transitions with no trajectory
+  longer than ten seconds (see §3). Vary starting positions across
+  passages. Inspect separations and speeds over that horizon. Ten
+  replications per condition, showing their spread.
+- **Fit twice.** First with the correct two-arrow network, estimating its
+  weights. Then with all twelve candidates under penalised EM, choosing
+  $\lambda$ on independent validation passages by predictive likelihood.
+  **Reserve the planted labels for evaluation only.**
+- **Measure.** Signed estimation error per arrow for the known network.
+  True arrows recovered out of two and false arrows selected out of ten
+  for the learned one, with the selection threshold declared in advance.
+
+**Figure 1 — recovery against sample size.** Panel A: estimated weights
+against total transitions, with the planted values as horizontal lines.
+Panel B: true and false selection rates, with variability across
+replications.
+
+**Figure 2 — regularisation path.** The twelve coefficients against
+$\lambda$ for one prespecified simulation; the two planted arrows
+coloured, the other ten grey, the validation choice marked.
+
+**What this decides:** reliable known-link estimation with weak discovery
+would still support the six-link football analysis — it would only limit
+claims about links found by lasso.
+
+---
+
+## 6. Experiment 2 — does teammate position improve prediction?
+
+Fit M0, M1, M2 on the same training passages; tune M2 on validation
+passages. Keep whole passages together; same held-out frames,
+initialisation and scoring for all models. With several matches, hold out
+an entire match; with one, describe it as within-match generalisation.
+
+Per test passage: mean one-step predictive log-likelihood per frame,
+scored *before* that frame's observation is used; two-dimensional RMSE in
+metres, defined identically across fits; paired improvement over M0 so
+difficult passages are compared against themselves; and which arrows M2
+selects, including which of the six adjacent ones recur across splits.
+
+**Figure 3 — held-out improvement by passage.** One row per passage, two
+points for M1's and M2's gain over M0, with a zero line. RMSE and
+selected-link counts in an accompanying table.
+
+A small gain is still interpretable: at 5 Hz a defender's current velocity
+already predicts his next position closely.
+
+---
+
+## 7. Experiment 3 — coordination in and out of possession
+
+**The main experiment.** With $S_{t-1} \in \{\text{in}, \text{out}\}$ the
+possession state at the start of the transition,
+
+$$V^i_t = V^i_{t-1} + \Delta t \sum_{j \in \mathcal{N}(i)} A^{S_{t-1}}_{ij}\bigl(X^i_{t-1} - X^j_{t-1}\bigr) + \varepsilon^i_{v,t},$$
+
+with $\mathcal{N}(i)$ the adjacent defensive roles. The observed label
+selects the transition matrix. Run the filter continuously through live
+turnovers; share the three noise variances across phases initially.
+
+**Two comparisons.**
+
+1. **Predictive.** Does M3 beat M1 on held-out log-likelihood? Report
+   overall and separately on in- and out-of-possession frames, with frame
+   counts.
+2. **Tactical.** Per arrow, $D_{ij} = \widehat{A}^{\text{out}}_{ij} - \widehat{A}^{\text{in}}_{ij}$.
+   A negative difference means the fitted contribution shifts towards
+   greater acceleration *towards* the neighbour at fixed displacement.
+   Read it alongside both estimates, especially if either changes sign.
+
+**Figure 4 — six arrows, two phases.** One directed arrow per row,
+coefficient on the horizontal axis, two connected points for in and out.
+Include zero; label units $\mathrm{s}^{-2}$. With enough independent
+passages, resample whole passages and refit to show uncertainty;
+preserve match or team grouping when pooling.
+
+> *Caption.* Each row gives the effect of player $j$'s relative position
+> on player $i$'s modelled acceleration ($j \to i$). Negative values
+> indicate acceleration towards $j$; positive values indicate acceleration
+> away from $j$.
+
+**Priority sensitivity check:** add observed ball-relative position as a
+predictor and repeat the comparison. Both defenders may move because the
+ball moves. Report whether the direction and size of the phase differences
+persist. This is more informative here than adding a fifth latent
+"player" with its own ball dynamics.
+
+---
+
+## 8. Experiment 4 — gap closure against opponent progression
+
+**One row per turnover.** A phase-level $\widehat{A}^{\text{out}}_{ij}$
+describes a relationship across many events; this gives a separate
+defensive response for each.
+
+| At each turnover | Definition |
+| --- | --- |
+| **Time zero** | first clear open-play loss by the focal team; record ball position and pitch zone |
+| **Defensive pair** | of LB–LCB, LCB–RCB, RCB–RB, the pair whose midpoint is closest to the ball at time zero; then held fixed |
+| **Early response** | with $g(s)$ the absolute across-pitch separation at second $s$, closure $C = g(0) - g(2)$. $C = +3$ m means the gap narrowed by three metres |
+| **Subsequent outcome** | for opponents still in possession at second two, signed forward ball displacement from second two to second eight or the end of the possession; record elapsed time and how it ended |
+| **Early regains** | reported separately with counts and starting zones; stoppages and tracking loss recorded separately too |
+
+Use **filtered** positions for the early response, so later opponent
+movement cannot leak backwards into the estimated gap at second two.
+Check against observed tracking gaps as a sensitivity analysis. Account
+for the starting gap $g(0)$ and the turnover zone where counts allow — a
+pair starting two metres apart has far less room to close than one
+starting twelve metres apart.
+
+**Figure 5 — two annotated turnovers.** Same pitch scale in both panels.
+Defenders at seconds zero and two, the chosen pair, the ball at loss, the
+opponent's subsequent path. Annotate starting gap, closure, progression
+and duration. Choose the examples by a declared rule, such as the events
+nearest the lower and upper quartiles of closure.
+
+**Figure 6 — closure against progression.** One turnover per point,
+closure horizontal, opponent forward metres vertical, coloured by starting
+zone. Early-regain count beside the plot. Because possessions ending early
+have less time to progress, repeat for those lasting the full window and
+report how many remain. **If the sample is small, present the event-level
+scatter and the pitch examples as a case study.**
+
+The tactical reading can go either way. A centre-back stepping across may
+close a central passing lane; near the touchline a full-back stepping wide
+to confront the ball can widen the gap while delaying the attack. Those
+two cases are why the pitch plots and starting zones matter.
+
+---
+
+## 9. Mean-field verification, kept separate
+
+Retain the stacked-versus-decoupled comparison under the **specific
+mean-field structure implemented in the code**. Report which filtered or
+smoothed quantities are compared, the maximum absolute disagreement, and
+runtime across $N$ from repeated timings at a common sequence length. A
+two-panel accuracy-and-runtime figure is enough.
+
+**Use the joint 16-dimensional filter for the football experiments**
+unless exact decoupling is also established for that sparse network — a
+back four with role-specific neighbours is not mean-field coupled.
+
+---
+
+## 10. Code
 
 | | state |
 | --- | --- |
 | `MeanFieldIPS`, `decoupled_filter`, `decoupled_smoother` | done, exact to 1e-16 |
-| `network_model`, stacked filtering | done |
-| `fit_mean_field` | done |
-| `fit_network` — free blocks, $\ell_1$, mask | done, **but fits the wrong parametrisation** |
-| **Scalar relative-position M-step** | **missing — the critical path** |
+| `network_model`, stacked filtering, `fit_mean_field` | done |
+| `fit_network` — free permitted entries, $\ell_1$, mask | done, **wrong parametrisation for this model** |
+| **Structured $M(A) = M_0 + \sum A_{ij}E_{ij}$ estimator** | **missing — critical path** |
+| The three implementation tests of §2 | missing |
 | Metrica loader | done, never run on a real file |
 | IDSSE loader | nothing |
-| Held-out passage splitter and scorer | nothing |
-| Turnover detection and gap-closure measure | nothing |
-| Figures for recovery and mean-field | nothing |
-
-**The gap that matters.** `fit_network` estimates free blocks. The scalar
-model ties one parameter across two matrix entries with opposite signs,
-which the mask cannot express. Writing $M(\beta) = M_0 + \sum_k \beta_k E_k$
-with fixed patterns $E_k$, the M-step objective stays quadratic:
-
-$$\tfrac12 \beta^\top G \beta - h^\top \beta + \lambda\lVert\beta\rVert_1,
-\qquad G_{kl} = \operatorname{tr}\!\left(Q^{-1} E_k S_{00} E_l^\top\right)$$
-
-— a 12-dimensional lasso with an explicit Gram matrix, solvable exactly by
-coordinate descent. Simpler than what exists, and it makes $\lambda$
-interpretable against $G$ and $h$ instead of floating at an unguessable
-scale.
+| Passage splitter, held-out scorer | nothing |
+| Turnover detection, gap-closure measure | nothing |
+| Figures 1–6 | nothing |
 
 ---
 
-## 7. Risks
+## 11. Decisions still open
 
-**Live.**
-
-1. **Ball confounding.** Two defenders moving together because both react
-   to the ball is not an interaction. Mitigation: the ball as an input,
-   run as a sensitivity check, reporting how the teammate coefficients
-   move.
-2. **Too few turnovers.** The performance analysis depends entirely on the
-   count. Mitigation: **count them before writing any regression**; fall
-   back to a case study.
-3. **Dead-ball time.** The dynamics during a throw-in are not the dynamics
-   of defending. Mitigation: segment into in-play spells, drop very short
-   ones.
-4. **Velocity drift with $d = 1$.** Nothing restrains the line's overall
-   velocity. Mitigation: check simulated trajectories over a passage-length
-   horizon; damping is available as a labelled variation.
-5. **Lasso bias.** Penalised magnitudes are shrunk towards zero.
-   Mitigation: refit unpenalised on the selected support before quoting
-   numbers.
-
-**Resolved by the scalar model, recorded so they are not reintroduced.**
-
-- *192 free parameters* — now 12.
-- *Unstable $B$ blowing the simulation up* — the balancing term is
-  automatic.
-- *Requiring $\rho(M) < 1$* — wrong; $\rho = 1$ is the translation mode
-  and is correct.
-- *$\lambda$ at an unguessable scale* — the explicit Gram matrix fixes it.
+1. **Dataset** — Metrica or IDSSE. Neither verified. Blocks §4 onwards.
+2. **Multi-horizon forecasting** — currently future work.
+3. **Switching HMM** — currently future work, one sentence in the conclusion.
 
 ---
 
-## 8. Decisions still open
+## 12. Order of work
 
-1. **Dataset** — Metrica or IDSSE. Neither verified. Blocks everything
-   needing data.
-2. **Forecasting at 1–3 s** — a separate multi-horizon study, currently
-   left as future work.
-3. **Switching HMM** — currently future work, one sentence in the
-   conclusion.
-4. **Whether to include the ball as a fifth node** as well as an input.
+1. **Build the structured estimator** and its three tests.
+   **In parallel:** the §4 feasibility check — one turnover plot, one
+   feasibility table. Synthetic recovery cannot answer whether the data
+   contain enough events.
+2. **Experiment 1**, synthetic recovery — Figures 1 and 2.
+3. **Mean-field verification** — one two-panel figure.
+4. **Experiment 2**, the pooled network comparison — Figure 3.
+5. **Experiment 3**, possession — Figure 4.
+6. **Experiment 4**, turnovers — Figures 5 and 6.
 
----
-
-## 9. Order of work
-
-1. **Build the scalar M-step** and test it: at $\lambda = 0$ it must
-   reproduce the unpenalised weighted least-squares solution.
-2. **Synthetic recovery** on that estimator — the recovery plot and the
-   regularisation path. Nothing before this means anything.
-3. **Mean-field verification** — accuracy and timing. Mostly a figure;
-   the checks exist.
-4. **Dataset check.** Identify one genuine back-four passage, inspect a
-   labelled turnover, and count usable events.
-5. **Fit the three networks.** One held-out comparison table, one diagram
-   of the estimated links.
-6. **Possession and performance.** The six coefficients in and out of
-   possession; gap closure against opponent progression, with examples.
-
-Steps 1 to 3 need no football data and cannot be blocked.
+**Figures 4 to 6 get the most space.** They carry the argument the reader
+should remember: how the same defenders coordinate across possession
+phases, and what happens to the opponent's attack after those defenders
+react.
 
 **Attribution for the report:** "We adopt the relative-position
 interaction model suggested by Sam and apply it to a back four with
@@ -253,4 +406,4 @@ possession comparison and the turnover measure are design choices of this
 chapter.
 
 **Figures** as scripts in `scripts/figures/`, PDFs committed to
-`report/figures/`, in the same arrangement as Chapter 5.
+`report/figures/`, as in Chapter 5.
