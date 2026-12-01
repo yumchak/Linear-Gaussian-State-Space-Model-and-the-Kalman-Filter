@@ -21,6 +21,14 @@
 \usepackage{amsmath,amssymb,amsthm}
 \usepackage{graphicx}
 \graphicspath{{figures/}}
+% Full-width floats queue up and drift to the back under the default
+% parameters; these let them settle near the text that cites them.
+\renewcommand{\topfraction}{0.85}
+\renewcommand{\bottomfraction}{0.70}
+\renewcommand{\textfraction}{0.12}
+\renewcommand{\floatpagefraction}{0.70}
+\setcounter{topnumber}{2}
+\setcounter{totalnumber}{3}
 \usepackage{booktabs}
 \usepackage{xcolor}
 \usepackage{enumitem}
@@ -789,11 +797,13 @@ Section~\ref{sec:implementation}; see Figure~\ref{fig:timings}.
 
 Everything so far has assumed (A4): that $F$, $Q$, $H$ and $R$ are known.
 In a simulation study that assumption costs nothing, because we chose the
-parameters ourselves. In an application it is never true. The tracking
-system does not come with a statement of its own measurement covariance,
-and nobody can say in advance how erratic a manoeuvring vehicle is. If
-the model is to be used on data that we did not generate, the parameters
-have to come from the data as well.
+parameters ourselves. In an application some of them may be known from the
+measurement setup -- $H$ is fixed by what the instrument records -- but the
+noise covariances rarely are. The tracking system does not come with a
+statement of its own measurement covariance, and nobody can say in advance
+how erratic a manoeuvring vehicle is. If the model is to be used on data
+that we did not generate, those parameters have to come from the data as
+well.
 
 This section therefore answers a different question from the preceding
 one. Section~\ref{sec:methods} asked what the state was, given the
@@ -815,8 +825,11 @@ joint density $p_\theta$ of the two that we can write down and evaluate.
 Maximum likelihood asks for the $\theta$ that makes the observed data most
 probable, which means maximising the \emph{marginal} of that joint:
 \begin{equation}
-  \max_{\theta \in \Theta} \; \log p_\theta(y_{1:T})
-  = \log \left( \int p_\theta(x_{0:T}, y_{1:T}) \, dx_{0:T} \right).
+  \ell(\theta)
+  = \log p_\theta(y_{1:T})
+  = \log \left( \int p_\theta(x_{0:T}, y_{1:T}) \, dx_{0:T} \right),
+  \qquad
+  \widehat{\theta} \in \arg\max_{\theta \in \Theta} \ell(\theta).
   \label{eq:mle}
 \end{equation}
 
@@ -873,12 +886,12 @@ non-increasing, and the trick has cost nothing.
 The lasso objective $\|Y - X\beta\|^2 + \lambda\|\beta\|_1$ is awkward
 because $\|\beta\|_1$ is not quadratic. But for any $\beta \in \R$,
 \begin{equation}
-  |\beta| = \min_{t > 0}\left\{ \frac{\beta^2}{2t} + \frac{t}{2} \right\},
+  |\beta| = \inf_{t > 0}\left\{ \frac{\beta^2}{2t} + \frac{t}{2} \right\},
   \label{eq:abs-variational}
 \end{equation}
 so the problem becomes
 \begin{equation}
-  \min_{\beta \in \R^p} \; \min_{t \in \R^p_{>0}}
+  \min_{\beta \in \R^p} \; \inf_{t \in \R^p_{>0}}
   \left\{ \|Y - X\beta\|^2
   + \frac{\lambda}{2} \sum_{j=1}^{p} \left( \frac{\beta_j^2}{t_j} + t_j \right) \right\}.
   \label{eq:lasso-alternating}
@@ -886,23 +899,27 @@ so the problem becomes
 \end{example}
 
 To see \eqref{eq:abs-variational}, differentiate the bracket in $t$: the
-derivative is $-\beta^2/(2t^2) + 1/2$, which vanishes at $t = |\beta|$ and
-changes sign from negative to positive there, so that point is the
-minimum. Substituting it gives $|\beta|/2 + |\beta|/2 = |\beta|$, as
-claimed. Geometrically, each fixed $t$ gives a parabola lying above
+derivative is $-\beta^2/(2t^2) + 1/2$. For $\beta \neq 0$ it vanishes at
+$t = |\beta|$ and changes sign from negative to positive there, so the
+infimum is attained and substituting gives
+$|\beta|/2 + |\beta|/2 = |\beta|$. For $\beta = 0$ the bracket is $t/2$,
+which has no minimiser on $t > 0$: the infimum is $0$, approached as
+$t \downarrow 0$. The distinction is worth keeping rather than hiding
+behind a minimum sign, because zero is precisely the coefficient value
+the lasso exists to produce. Geometrically, each fixed $t$ gives a parabola lying above
 $|\beta|$ and touching it at one point, and $|\beta|$ is the lower
 envelope of that family.
 
 The point of the example is what \eqref{eq:lasso-alternating} has become.
 For fixed $t$ it is a ridge regression, solvable in closed form. For fixed
-$\beta$ the optimal $t$ is immediate, being $|\beta_j|$ componentwise. A
+$\beta$ the inner optimisation is immediate, the minimising $t_j$ being
+$|\beta_j|$ wherever $\beta_j \neq 0$. A
 problem with no closed-form solution has become two that have one each.
 
 This example is here for two reasons. It is \eqref{eq:alternating} with no
 probability anywhere in it, which makes the structure easier to see than
-it will be in a moment. And the same move returns in
-Section~\ref{sec:ips}, where a sparsity penalty is placed on an
-interaction network and the penalised M-step is this bound again.
+it will be in a moment. And Section~\ref{sec:ips} returns to the same
+$\ell_1$ penalty when estimating a sparse interaction network.
 
 \subsection{The variational bound and the EM algorithm}
 
@@ -1099,13 +1116,17 @@ for the parameters actually being estimated and carries the rest through
 fixed, which is what the implementation of Section~\ref{sec:implementation}
 does.
 
-Second, identifiability. $F$ and $H$ are determined only up to a
-similarity transform: for any invertible $A$, the triple
-$(AFA^{-1}, HA^{-1}, Ax)$ induces exactly the same distribution over
-$y_{1:T}$ as $(F, H, x)$ does. Estimating both at once therefore cannot
-have a unique answer, and which representative EM returns depends on where
-it was started. The remedy is to fix one of them, usually by taking $H$ as
-known from the measurement process.
+Second, identifiability. An invertible change of state coordinates
+$x'_t = A x_t$ gives $F' = AFA^{-1}$, $H' = HA^{-1}$ and
+$Q' = AQA\tp$, with the initial mean and covariance transformed to
+$Am_0$ and $AP_0A\tp$. Every such representation induces the same law for
+$y_{1:T}$, so the parameters are not determined by the data alone and
+which representative EM returns depends on where it was started. Fixing
+$H$ narrows this but need not remove it: for a partially observed state,
+several latent coordinate systems can remain compatible with the same
+fixed $H$. In the recovery experiment below we fix $F$ and $H$ at their
+generating values and estimate only $Q$ and $R$, so that what is being
+estimated is unambiguous.
 
 Figure~\ref{fig:em-cycle} draws the loop these equations close. Filtering
 feeds smoothing, smoothing feeds the M-step, and the M-step returns the
@@ -1113,7 +1134,7 @@ parameters the next filter pass runs with; every arrow in it is an
 algorithm already derived in Section~\ref{sec:methods}, and EM adds only
 the instruction to go round.
 
-\begin{figure}[t]
+\begin{figure}[tbp]
   \centering
   \includegraphics[width=\textwidth]{em-cycle}
   \caption{One iteration of EM for a linear-Gaussian model.  The E-step
@@ -1141,15 +1162,18 @@ log-likelihood increases at every step of every run, as alternating
 maximisation of the bound \eqref{eq:free-energy} promises it must, and
 increases slowly: some $120$ iterations to settle two numbers.
 
-\begin{figure}[t]
+\begin{figure}[tbp]
   \centering
   \includegraphics[width=\textwidth]{em-likelihood}
   \caption{EM on the one-dimensional drifting object, fitted to $T = 200$
     observations simulated at $Q = 0.25$, $R = 1$.  \emph{Left:} contours
     of the exact log-likelihood \eqref{eq:loglik}, labelled by how far
     below the maximum they lie, with the EM iterates from four starting
-    corners (open circles).  The cross is the maximum over a
-    $60 \times 60$ grid, and every run reaches it.  It does not sit on the
+    corners (open circles).  The cross is the best of a
+    $60 \times 60$ grid, a discrete benchmark rather than the maximiser
+    itself; the four runs converge to the same region as it, their final
+    log-likelihood of $-340.1875$ exceeding the best grid value by
+    $0.007$.  It does not sit on the
     parameters that generated the data: at $T = 200$ the maximum
     likelihood estimate is itself noisy, which is what
     Figure~\ref{fig:em-recovery} measures.  \emph{Right:} the
@@ -1166,7 +1190,7 @@ sequence lengthens, and the spread of the replications narrows with it.
 Both panels hold $F$ and $H$ fixed at their true values, which is the
 identifiability caveat above being obeyed rather than discussed.
 
-\begin{figure}[t]
+\begin{figure}[tbp]
   \centering
   \includegraphics[width=\textwidth]{em-recovery}
   \caption{Maximum likelihood estimates of $Q$ and $R$ from $100$
@@ -1174,9 +1198,10 @@ identifiability caveat above being obeyed rather than discussed.
     same deliberately wrong start, $Q = 1$ and $R = 4$ against a truth of
     $Q = 0.25$ and $R = 1$.  The line is the median over replications and
     the band the middle $80\%$ of them; the dashed line is the true
-    value.  At the shortest lengths $\widehat{Q}$ sits a little below the
-    truth -- the familiar downward bias of a maximum likelihood variance
-    estimate -- and the bias goes with the spread as $T$ grows.  $F$ and
+    value.  At $T = 50$ the median estimate of $Q$ falls
+    below the generating value; since the plotted line is a median rather
+    than a mean, this describes the summary shown and not the expectation
+    of the estimator.  $F$ and
     $H$ are held fixed throughout: identified only up to a similarity
     transform, they would make the question ill-posed if estimated
     alongside the noise covariances.  Two of the hundred fits at
@@ -1185,18 +1210,35 @@ identifiability caveat above being obeyed rather than discussed.
   \label{fig:em-recovery}
 \end{figure}
 
-\subsection{Misspecification and filter stability}
+\subsection{Effect of process-noise misspecification}
 
 A practical question remains. Nothing guarantees that the parameters we
 filter with are the ones that generated the data -- EM returns an
 estimate, estimates carry error, and in an application the model class
 itself may be wrong. What does that cost?
 
-The honest way to find out is an experiment rather than a theorem.
-Figure~\ref{fig:misspecification} simulates from the drifting object of
+The experiment below uses the normalised estimation error squared, which
+Section~\ref{sec:implementation} develops but which is needed here, so we
+state it. For a $d$-dimensional state,
+\begin{equation}
+  \epsilon_t = \left(x_t - \mt{t}{t}\right)\tp \Pt{t}{t}^{-1}
+                \left(x_t - \mt{t}{t}\right),
+  \label{eq:nees-def}
+\end{equation}
+the squared estimation error measured in the units the filter itself
+reports. Under a correctly specified Gaussian model
+$\epsilon_t \sim \chi^2_d$, so $\E[\epsilon_t] = d$ and the average
+should sit near $d$. Over $R$ independent runs,
+$R\,\bar{\epsilon}_t \sim \chi^2_{Rd}$ at each fixed $t$; with $R = 500$
+and $d = 2$ that is $\chi^2_{1000}$, and its central $95\%$ interval,
+divided by $R$, is the acceptance band drawn in
+Figure~\ref{fig:misspecification}.
+
+The honest way to answer the question is an experiment rather than a
+theorem. Figure~\ref{fig:misspecification} simulates from the drifting object of
 Section~\ref{sec:examples}, filters with a process covariance $cQ$ instead
 of the true $Q$, and measures the damage twice: by RMSE against the true
-state, and by the NEES of Section~\ref{sec:implementation}. The two
+state, and by the NEES just defined. The two
 diagnostics disagree sharply. Across a range of $c$ spanning a factor of
 $256$ the RMSE changes by less than half, because a Kalman gain that is
 somewhat too large or too small still points the right way; the mean NEES
@@ -1207,7 +1249,7 @@ measurements and reports them far too wide. Point estimates survive
 misspecification that makes the reported uncertainty worthless, and only
 one of the two numbers notices.
 
-\begin{figure}[t]
+\begin{figure}[tbp]
   \centering
   \includegraphics[width=\textwidth]{misspecification}
   \caption{Filtering with the wrong process covariance, on the
@@ -1217,29 +1259,29 @@ one of the two numbers notices.
     model sits inside it and a factor of four in either direction does
     not.  With one test per time step at the $5\%$ level a correct model
     is expected to stray outside a handful of times in a hundred, and
-    does.  \emph{Right:} the same experiment reduced to two summaries,
-    mean filter RMSE on the left axis and mean NEES on the right,
-    logarithmic, against the factor $c$.}
+    does.  \emph{Right:} the same experiment reduced to two summaries
+    against the factor $c$ by which the filter's process covariance is
+    scaled, mean filter RMSE above and mean NEES below on a logarithmic
+    axis, with the correct setting $c = 1$ marked.  Over a $256$-fold
+    range of $c$ the RMSE changes by less than half while the NEES moves
+    by an order of magnitude.}
   \label{fig:misspecification}
 \end{figure}
 
-The quantitative form of the question is whether a small error in the
-parameters implies a small error in the filtered state:
-\begin{equation}
-  \lVert F - F_{\ast} \rVert \leq \varepsilon
-  \quad \overset{?}{\Longrightarrow} \quad
-  \lVert m_t - m_{t,\ast} \rVert \leq \varepsilon' .
-  \label{eq:stability}
-\end{equation}
-For a detectable and stabilisable pair the answer is yes, uniformly in
-$t$: the filter is exponentially stable, so the influence of an incorrect
-gain decays rather than accumulating, and the two filtered sequences stay
-within a bound proportional to $\varepsilon$. We cite this rather than
-prove it; the argument runs through the convergence of the Riccati
-recursion to its unique stabilising solution, for which see
-\cite{sarkka2023}. What Figure~\ref{fig:misspecification} adds is the
-observation that \eqref{eq:stability} is a statement about the filtered
-\emph{mean} alone, and that the covariance enjoys no such protection.
+What the experiment establishes, then, is narrower than a theorem and
+worth stating exactly. Changing the assumed process covariance had a much
+larger relative effect on mean NEES than on position RMSE. For $c < 1$
+the filter underestimated the process noise and reported uncertainty that
+was too small relative to the errors it was actually making; for $c > 1$
+it reported uncertainty that was too large. The measured values make the
+disparity concrete: dividing the assumed $Q$ by four raised the mean
+position RMSE from $0.523$ to $0.583$, about a tenth, while it raised the
+mean NEES from $2.00$ to $4.56$, rather more than doubling it;
+multiplying $Q$ by four left the RMSE at $0.589$ and took the NEES down
+to $1.50$. Two filters with almost the
+same position RMSE can therefore give substantially different assessments
+of how uncertain those positions are, which is the reason to carry both
+diagnostics rather than either one alone.
 
 % =====================================================================
 \section{Implementation and numerics}\label{sec:implementation}
@@ -1348,7 +1390,7 @@ observation contradicts \eqref{eq:cost}, which bounds the arithmetic
 rather than the wall clock; but a reader who times the code on a small
 model and sees a flat line deserves to have been told why.
 
-\begin{figure}[t]
+\begin{figure}[tbp]
   \centering
   \includegraphics[width=\textwidth]{timings}
   \caption{Measured cost of the filter, taken as the fastest of three

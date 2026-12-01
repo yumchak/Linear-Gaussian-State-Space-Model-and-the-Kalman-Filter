@@ -13,6 +13,11 @@ directions: too small a Q makes the filter trust its model and report
 error bars far too narrow, too large a Q makes it trust the data and
 report them far too wide.
 
+The sweep is drawn as two stacked panels rather than on twin axes.  The
+two quantities carry different units and span different ranges, and
+nothing is gained by forcing them onto one frame; sharing the c-axis is
+enough to read them against each other.
+
 That is the point worth taking away from the section.  A filter can track
 the state well and still be badly wrong about how sure it is, and only
 one of these two numbers notices.
@@ -105,7 +110,15 @@ def main() -> None:
     for c, (error, average) in zip(FACTORS, swept):
         print(f"c = {c:6.3f}: RMSE = {error:.4f}, mean NEES = {average:.3f}")
 
-    fig, (left, right) = plt.subplots(1, 2, figsize=(TEXTWIDTH, 2.8))
+    # The left panel is a time series and the right two are a sweep, so they
+    # share nothing: on twin axes the two sweep curves had to be read off
+    # opposite sides against different scales.  Stacked, each keeps its own
+    # y-axis and they still share the one axis that is common to them, c.
+    fig = plt.figure(figsize=(TEXTWIDTH, 3.3))
+    grid = fig.add_gridspec(2, 2, width_ratios=(1.3, 1.0))
+    left = fig.add_subplot(grid[:, 0])
+    upper = fig.add_subplot(grid[0, 1])
+    lower = fig.add_subplot(grid[1, 1], sharex=upper)
 
     # ------------------------------------------------------- NEES over time
     times = np.arange(1, N_STEPS + 1)
@@ -128,33 +141,41 @@ def main() -> None:
 
     # ---------------------------------------------- RMSE and NEES, swept
     errors, averages = swept[:, 0], swept[:, 1]
-    right.plot(FACTORS, errors, "o-", color=COLOURS["purple"], markersize=3.5)
-    right.set_xscale("log", base=2)
-    right.set_xlabel(r"$Q$ used by the filter, as a multiple $c$ of the truth")
-    right.set_ylabel("filter RMSE", color=COLOURS["purple"])
-    right.tick_params(axis="y", colors=COLOURS["purple"])
-    right.set_ylim(0, 1.05 * errors.max())
-    right.set_xticks([1 / 16, 1 / 4, 1, 4, 16])
-    right.set_xticklabels(["1/16", "1/4", "1", "4", "16"])
-    right.minorticks_off()
 
-    twin = right.twinx()
-    twin.plot(FACTORS, averages, "s--", color=COLOURS["yellow"], markersize=3.5)
-    twin.axhspan(low, high, color=COLOURS["grey"], alpha=0.18, linewidth=0,
-                 zorder=0)
-    twin.set_yscale("log")
+    upper.plot(FACTORS, errors, "o-", color=COLOURS["purple"], markersize=3.5)
+    upper.set_ylabel("filter RMSE")
+    upper.set_ylim(0, 1.05 * errors.max())
+    upper.tick_params(labelbottom=False)
+    upper.set_title("the same experiment, as two summaries", pad=6)
+
+    lower.plot(FACTORS, averages, "s-", color=COLOURS["yellow"], markersize=3.5)
+    lower.axhspan(low, high, color=COLOURS["grey"], alpha=0.18, linewidth=0,
+                  zorder=0)
+    lower.axhline(DOF, color="black", linewidth=0.8, linestyle=(0, (4, 3)),
+                  zorder=1)
+    lower.set_yscale("log")
     # A log axis here defaults to a single decade tick, which says nothing.
-    twin.set_yticks([1.5, 2, 3, 5, 10, 15])
-    twin.yaxis.set_major_formatter(mticker.ScalarFormatter())
-    twin.set_ylabel("mean NEES", color=COLOURS["yellow"])
-    twin.tick_params(axis="y", colors=COLOURS["yellow"])
-    twin.annotate("acceptance interval", (FACTORS[0], high),
-                  textcoords="offset points", xytext=(2, 3), fontsize=7.5,
-                  color=COLOURS["grey"])
-    twin.spines["right"].set_visible(True)
-    twin.spines["right"].set_color(COLOURS["yellow"])
-    twin.grid(False)
-    right.set_title("the same experiment, as two summaries", pad=6)
+    lower.set_yticks([1.5, 2, 3, 5, 10, 15])
+    lower.yaxis.set_major_formatter(
+        mticker.FuncFormatter(lambda value, _: f"{value:g}")
+    )
+    lower.yaxis.set_minor_formatter(mticker.NullFormatter())
+    lower.set_ylabel("mean NEES")
+    lower.annotate("acceptance interval", (FACTORS[0], high),
+                   textcoords="offset points", xytext=(2, 3), fontsize=7.5,
+                   color=COLOURS["grey"])
+
+    # The one axis the two panels do share, labelled once underneath.  The
+    # label has to fit a narrow column, so it is short and the caption
+    # carries the rest.
+    lower.set_xscale("log", base=2)
+    lower.set_xlabel(r"$c$, where the filter uses $cQ$")
+    lower.set_xticks([1 / 16, 1 / 4, 1, 4, 16])
+    lower.set_xticklabels(["1/16", "1/4", "1", "4", "16"])
+    lower.minorticks_off()
+    for panel in (upper, lower):
+        panel.axvline(1.0, color=COLOURS["grey"], linewidth=0.8,
+                      linestyle=(0, (1, 2)), zorder=0)
 
     save(fig, "misspecification")
 

@@ -52,7 +52,12 @@ def arrow(ax, start, end, dashed=False):
     ))
 
 
-def main() -> None:
+def build():
+    """Draw the diagram and return the figure, without saving it.
+
+    Split out from ``main`` so that ``notebooks/chapter5_em.ipynb`` can show
+    the same drawing inline rather than keeping a second copy of it.
+    """
     use_report_style()
     import matplotlib.pyplot as plt
 
@@ -94,7 +99,11 @@ def main() -> None:
     ax.text(1.9, FILTER[1], r"$\log p(y_{1:T})$", ha="right", va="center",
             fontsize=8)
 
-    save(fig, "em-cycle")
+    return fig
+
+
+def main() -> None:
+    save(build(), "em-cycle")
 
 
 if __name__ == "__main__":
