@@ -787,62 +787,87 @@ Section~\ref{sec:implementation}; see Figure~\ref{fig:timings}.
 \section{Parameter estimation}\label{sec:parameters}
 % =====================================================================
 
-\guide{
-  \item Open by dropping assumption (A4). Until now $F, Q, H, R$ were
-    given; in an application they are not, and the question becomes
-    whether we can learn them from the data, and how.
-  \item Say which of the two questions this answers: not ``what was the
-    state'', but ``what were the parameters''.
-  \item Warn about notation once more: the general theory below is
-    usually written with a latent $z$ and observed data; here the latent
-    object is the whole state path $x_{0:T}$ and the data is $y_{1:T}$.
-}
+Everything so far has assumed (A4): that $F$, $Q$, $H$ and $R$ are known.
+In a simulation study that assumption costs nothing, because we chose the
+parameters ourselves. In an application it is never true. The tracking
+system does not come with a statement of its own measurement covariance,
+and nobody can say in advance how erratic a manoeuvring vehicle is. If
+the model is to be used on data that we did not generate, the parameters
+have to come from the data as well.
 
-\subsection{Latent variable models}
+This section therefore answers a different question from the preceding
+one. Section~\ref{sec:methods} asked what the state was, given the
+parameters; here we ask what the parameters are, given the measurements,
+with the state integrated out. The two questions are not independent --
+the answer to each depends on the other -- and the algorithm below is
+essentially a disciplined way of alternating between them.
 
-\guide{
-  \item Set up the general problem before the state space one, because
-    the argument is general and the state space case is one instance.
-  \item We have a parameter $\theta$, a latent variable we model but do
-    not observe, observed data, and a tractable joint $p_\theta$.
-  \item State the premise that makes everything work: \emph{if we could
-    see the latent variable too, fitting $\theta$ would be easy} -- and
-    not just the plain MLE but a \emph{weighted} one, with any
-    non-negative weights. Keep that word, the weights are what appears
-    in the M-step.
-  \item The obstacle is the marginal: the integral over all latent paths.
-}
+One warning about notation before we start. The theory of this section is
+usually written for a generic latent variable $z$ and generic data; here
+the latent object is the entire state path $x_{0:T}$ and the data is
+$y_{1:T}$. Nothing is conditioned on one state at a time.
+
+\subsection{Latent variable models}\label{sec:latent}
+
+The general setting is this. There is a parameter $\theta \in \Theta$, a
+latent variable we model but never observe, data we do observe, and a
+joint density $p_\theta$ of the two that we can write down and evaluate.
+Maximum likelihood asks for the $\theta$ that makes the observed data most
+probable, which means maximising the \emph{marginal} of that joint:
 \begin{equation}
   \max_{\theta \in \Theta} \; \log p_\theta(y_{1:T})
   = \log \left( \int p_\theta(x_{0:T}, y_{1:T}) \, dx_{0:T} \right).
   \label{eq:mle}
 \end{equation}
 
-\guide{
-  \item Then note that for an LGSSM we are luckier than in general:
-    \eqref{eq:loglik} evaluates that integral exactly, so direct
-    numerical maximisation of the likelihood is available. Mention it as
-    the baseline against which EM should be compared.
-}
+The premise that makes the whole section work is the following. \emph{If
+we could see the latent variable as well, fitting $\theta$ would be easy.}
+For the state space model this is immediate: given the whole path
+$x_{0:T}$ together with $y_{1:T}$, estimating $F$ is a regression of
+$x_t$ on $x_{t-1}$, estimating $H$ is a regression of $y_t$ on $x_t$, and
+the noise covariances are the residual second moments of those
+regressions. All four have closed forms.
+
+Slightly more is true, and the extra generality is exactly what we shall
+need. Not only is the plain joint maximum likelihood problem easy, so is
+the \emph{weighted} one: for any non-negative weights attached to the
+latent configurations, maximising the weighted joint likelihood is the
+same kind of least squares problem. Keep that word \emph{weighted}; the
+weights reappear in the M-step below and are the only thing the
+E-step contributes to it.
+
+The obstacle is the integral in \eqref{eq:mle}. It runs over every path
+the state could have taken, and for a general model it has no closed form,
+cannot be evaluated pointwise, and so cannot be maximised directly.
+
+For a linear-Gaussian model, however, we are luckier than the general
+theory assumes. The prediction-error decomposition \eqref{eq:loglik}
+evaluates that integral \emph{exactly}, as a by-product of a single
+forward pass of the filter we have already derived. So for the models of
+this report, direct numerical maximisation of \eqref{eq:mle} really is
+available, and it is the natural baseline against which any iterative
+scheme should be judged. We return to that comparison in
+Figure~\ref{fig:em-likelihood}.
 
 \subsection{The idea: a simpler problem in more variables}
 
-\guide{
-  \item Give the idea in its plainest form first, with no probability in
-    sight. It is an optimisation trick, and EM is one instance of it.
-  \item Suppose we want $\min_x F(x)$ with $F$ complicated, and suppose
-    $F$ can be written as $F(x) = \min_y G(x,y)$ with $G$ simple. Then
-    minimising $F$ over $x$ is minimising $G$ over $(x,y)$: a harder
-    problem in more variables that is easier because $G$ is nicer.
-  \item Then alternate: fix $y$ and minimise over $x$, fix $x$ and
-    minimise over $y$. Neither half ever increases $G$.
-}
+Before any probability, the idea is an optimisation trick, and it is
+worth seeing in that form first because nothing about it is statistical.
+
+Suppose we want $\min_x F(x)$ with $F$ awkward, and suppose $F$ can be
+written as the partial minimum of some more pleasant $G$, that is
+$F(x) = \min_y G(x,y)$. Then
 \begin{equation}
   F(x) = \min_y G(x,y)
   \qquad\Longrightarrow\qquad
   \min_x F(x) = \min_{x,\,y} G(x,y).
   \label{eq:alternating}
 \end{equation}
+The right-hand side is a harder problem in the sense that it has more
+variables, and an easier one in the sense that $G$ is nicer than $F$. One
+then alternates: fix $y$ and minimise over $x$, fix $x$ and minimise over
+$y$. Neither half-step can increase $G$, so the sequence of values is
+non-increasing, and the trick has cost nothing.
 
 \begin{example}[The lasso]\label{ex:lasso}
 The lasso objective $\|Y - X\beta\|^2 + \lambda\|\beta\|_1$ is awkward
@@ -860,23 +885,32 @@ so the problem becomes
 \end{equation}
 \end{example}
 
-\guide{
-  \item Prove \eqref{eq:abs-variational} by differentiating in $t$: the
-    optimum is $t = |\beta|$, which gives $|\beta|/2 + |\beta|/2$.
-  \item Then make the point of the example: for fixed $t$,
-    \eqref{eq:lasso-alternating} is ridge regression, solvable in closed
-    form; for fixed $\beta$, optimising $t$ is immediate. A problem with
-    no closed-form solution has become two that do.
-  \item Say why this example is here: it is \eqref{eq:alternating} with
-    no probability anywhere, and the same move produces EM below. It also
-    returns in Section~\ref{sec:ips}, where a sparsity penalty is placed
-    on an interaction network.
-}
+To see \eqref{eq:abs-variational}, differentiate the bracket in $t$: the
+derivative is $-\beta^2/(2t^2) + 1/2$, which vanishes at $t = |\beta|$ and
+changes sign from negative to positive there, so that point is the
+minimum. Substituting it gives $|\beta|/2 + |\beta|/2 = |\beta|$, as
+claimed. Geometrically, each fixed $t$ gives a parabola lying above
+$|\beta|$ and touching it at one point, and $|\beta|$ is the lower
+envelope of that family.
+
+The point of the example is what \eqref{eq:lasso-alternating} has become.
+For fixed $t$ it is a ridge regression, solvable in closed form. For fixed
+$\beta$ the optimal $t$ is immediate, being $|\beta_j|$ componentwise. A
+problem with no closed-form solution has become two that have one each.
+
+This example is here for two reasons. It is \eqref{eq:alternating} with no
+probability anywhere in it, which makes the structure easier to see than
+it will be in a moment. And the same move returns in
+Section~\ref{sec:ips}, where a sparsity penalty is placed on an
+interaction network and the penalised M-step is this bound again.
 
 \subsection{The variational bound and the EM algorithm}
 
-For any density $q$ over the latent path, Jensen's inequality applied to
-the concave function $\log$ gives
+Now the probability. For any density $q$ over the latent path, multiply
+and divide inside the integral in \eqref{eq:mle} by $q$ and recognise what
+is left as an expectation over $x_{0:T} \sim q$. Jensen's inequality for
+the concave function $\log$, in the form
+$\log \E[\,\cdot\,] \geq \E[\log\,\cdot\,]$, then gives
 \begin{equation}
   \log p_\theta(y_{1:T})
   = \log \int q(x_{0:T}) \frac{p_\theta(x_{0:T}, y_{1:T})}{q(x_{0:T})} dx_{0:T}
@@ -884,14 +918,21 @@ the concave function $\log$ gives
   =: \Fe(\theta, q),
   \label{eq:free-energy}
 \end{equation}
-with equality exactly when $q$ is the posterior
-$p_\theta(x_{0:T} \mid y_{1:T})$, so that
+with equality exactly when the argument of the logarithm is constant,
+which happens precisely when $q$ is the posterior
+$p_\theta(x_{0:T} \mid y_{1:T})$. Since the bound is attained for every
+$\theta$, maximising the left-hand side over $\theta$ is the same as
+maximising the right-hand side over both arguments:
 \begin{equation}
   \max_{\theta} \log p_\theta(y_{1:T})
   = \max_{\theta, \, q} \Fe(\theta, q).
   \label{eq:free-energy-max}
 \end{equation}
-EM is alternating maximisation of $\Fe$: until convergence,
+
+This is exactly \eqref{eq:alternating}: a complicated function of few
+variables has become a simpler function of more. EM is the alternating
+maximisation of $\Fe$ that \eqref{eq:alternating} suggests. Until
+convergence,
 \begin{align}
   \text{E-step:} && q_j &= p_{\theta_{j-1}}(x_{0:T} \mid y_{1:T}),
     \label{eq:e-step}\\
@@ -899,34 +940,40 @@ EM is alternating maximisation of $\Fe$: until convergence,
     \int q_j(x_{0:T}) \log p_\theta(x_{0:T}, y_{1:T}) \, dx_{0:T}.
     \label{eq:m-step}
 \end{align}
+The names come from the two halves: \eqref{eq:e-step} computes an
+\emph{expectation}, \eqref{eq:m-step} performs a \emph{maximisation}. The
+term $-\int q \log q$ in $\Fe$ does not involve $\theta$, which is why it
+is absent from \eqref{eq:m-step}.
 
-\guide{
-  \item Explain the trick in \eqref{eq:free-energy}: multiply and divide
-    by $q$, recognise the result as an expectation over $x \sim q$, then
-    apply $\log \E[\,\cdot\,] \geq \E[\log \,\cdot\,]$, with equality iff
-    the argument is constant.
-  \item Point out that \eqref{eq:free-energy-max} is exactly
-    \eqref{eq:alternating}: a complicated function of few variables has
-    become a simpler function of more.
-  \item Say where the names come from: \eqref{eq:e-step} is an
-    \emph{expectation}, \eqref{eq:m-step} a \emph{maximisation}.
-  \item Say why each half is easy: given $\theta$, the optimal $q$ is
-    known outright, it is the posterior; given $q$, the objective is a
-    \emph{weighted joint maximum likelihood} problem, which is the thing
-    assumed tractable in Section~5.1.
-  \item Remark, as is worth remarking, that it is \emph{not} obvious a
-    priori that this works. Then give the argument: $\Fe$ cannot decrease
-    at either half-step, so the observed log-likelihood never decreases.
-    State clearly what this does and does not promise -- monotone, not
-    globally convergent, and the limit can be a local maximum.
-}
+Each half is easy for its own reason. Given $\theta$, the optimal $q$ is
+not searched for but known outright: it is the posterior, and the argument
+above says so. Given $q$, the objective in \eqref{eq:m-step} is a
+\emph{weighted} joint maximum likelihood problem, with the posterior
+supplying the weights -- the thing assumed tractable in
+Section~\ref{sec:latent}.
+
+It is worth remarking that none of this is obvious a priori. We have
+replaced a maximisation we cannot do with two that we can, and there is no
+general reason why iterating them should get anywhere near the maximum of
+the original. The guarantee we do have is this. $\Fe$ cannot decrease at
+either half-step, by construction; and after the E-step the bound is
+tight, so
+\begin{equation*}
+  \log p_{\theta_{j}}(y_{1:T})
+  \;\geq\; \Fe(\theta_{j}, q_j)
+  \;\geq\; \Fe(\theta_{j-1}, q_j)
+  \;=\; \log p_{\theta_{j-1}}(y_{1:T}),
+\end{equation*}
+so the observed-data log-likelihood never decreases. That is a real
+guarantee and it is worth being clear about its limits: it is monotonicity,
+not convergence to the maximiser. EM can stall at a local maximum or a
+saddle, and the limit it reaches depends on where it started. What the
+argument forbids is the sequence getting worse.
 
 \subsection{Example: EM for a Gaussian mixture}
 
-\guide{
-  \item Put a small, fully explicit example before the state space
-    algebra, so the reader has seen EM work once already.
-}
+A small, fully explicit example before the state space algebra, so that
+the reader has seen the two half-steps work once already.
 
 Take $K$ clusters, a latent label $z \in \{1, \dots, K\}$ drawn
 uniformly, and cluster centres $\theta = (\mu_1, \dots, \mu_K)$, with
@@ -943,21 +990,27 @@ M-step is a weighted average:
   \label{eq:gmm-em}
 \end{equation}
 
-\guide{
-  \item Derive \eqref{eq:gmm-em}: the M-step objective is
-    $\sum_i \sum_k q_{ik} \log \Nor(x_i; \mu_k, I)$, which is
-    $-\frac12 \sum_i \sum_k q_{ik}\|x_i - \mu_k\|^2$ up to constants, and
-    setting the derivative to zero gives the weighted mean.
-  \item Say what $q_{ik}$ means in words -- how strongly point $i$ is
-    attributed to cluster $k$ -- and note that these are exactly the
-    non-negative weights promised in Section~5.1.
-  \item One sentence on the relationship to $k$-means, if you want it:
-    $k$-means is what you get by forcing each $q_{ik}$ to be $0$ or $1$.
-}
+The first half of \eqref{eq:gmm-em} is Bayes' theorem with a uniform
+prior, the normalising constant being the sum over clusters. For the
+second, the M-step objective is
+$\sum_i \sum_k q_{ik} \log \Nor(x_i; \mu_k, I)$, which up to constants is
+$-\tfrac12 \sum_i \sum_k q_{ik}\|x_i - \mu_k\|^2$. Differentiating in
+$\mu_k$ gives $\sum_i q_{ik}(x_i - \mu_k) = 0$, and solving returns the
+weighted mean in \eqref{eq:gmm-em}.
+
+In words, $q_{ik}$ says how strongly point $i$ is attributed to cluster
+$k$, and each centre moves to the average of the points, weighted by how
+much each one belongs to it. These are precisely the non-negative weights
+promised in Section~\ref{sec:latent}. Forcing every $q_{ik}$ to be $0$ or
+$1$ -- attributing each point wholly to its nearest centre -- turns
+\eqref{eq:gmm-em} into Lloyd's algorithm for $k$-means, which is the sense
+in which $k$-means is a hard-assignment caricature of this.
 
 \subsection{EM for linear-Gaussian models}
 
-The complete-data log-likelihood factorises along the model:
+Return to the state space model. The complete-data log-likelihood
+factorises along the model, one term for the prior and one for each
+transition and each measurement:
 \begin{equation}
   \log p_\theta(x_{0:T}, y_{1:T})
   = \log \Nor(x_0; m_0, P_0)
@@ -965,8 +1018,9 @@ The complete-data log-likelihood factorises along the model:
   + \sum_{t=1}^{T} \log \Nor(y_t; H x_t, R).
   \label{eq:complete-data}
 \end{equation}
-Taking its expectation under $q_j$ leaves it depending on the smoothed
-moments only:
+Every term is quadratic in the states, so taking its expectation under
+$q_j$ leaves something that depends on the posterior only through its
+first two moments:
 \begin{equation}
   L_j(\theta)
   = \Fe\!\left(\theta,\;
@@ -975,7 +1029,15 @@ moments only:
       \{ P_{t,t+1 \mid T} \}\right),
   \label{eq:e-step-lgssm}
 \end{equation}
-so the E-step is a Kalman filter followed by an RTS smoother. Writing
+and the E-step is therefore nothing new: it is a Kalman filter followed by
+an RTS smoother, both already derived. The lag-one cross-covariances
+appear because \eqref{eq:complete-data} contains the cross term
+$x_t x_{t-1}\tp$ through the expansion of
+$\|x_t - F x_{t-1}\|^2_{Q^{-1}}$, and nothing else in this report produces
+that quantity -- which is why Section~\ref{sec:smoother} was careful to
+return it.
+
+Writing
 \begin{equation}
   S_{11} = \sum_{t=1}^{T} \left( \Pt{t}{T} + \mt{t}{T} \mt{t}{T}\tp \right),
   \quad
@@ -996,32 +1058,56 @@ the M-step is available in closed form:
   P_0^{\ast} &= \Pt{0}{T}. \label{eq:m-step-initial}
 \end{align}
 
-\guide{
-  \item Derive \eqref{eq:suff-stats}: take the expectation of
-    \eqref{eq:complete-data} and collect terms. Explain why the lag-one
-    cross-covariances appear -- the dynamics term contains the product
-    $x_t x_{t-1}\tp$, and nothing else in the report produces it.
-  \item Make the key point explicitly, because it is the one thing a
-    reader is likely to get wrong: where a state appears \emph{linearly}
-    it is replaced by its smoothed mean, but where it appears
-    \emph{quadratically} it is replaced by the second moment, mean outer
-    mean \emph{plus} the smoothed covariance. Dropping that covariance
-    gives an algorithm that still runs and still looks plausible, and is
-    wrong.
-  \item Derive one of \eqref{eq:m-step-dynamics} in full as a weighted
-    least squares problem, and say the others follow the same way.
-  \item Say what is general and what is not: the E-step is the same
-    machinery whatever we are estimating, while the M-step depends on how
-    much of $(F, Q, H, R)$ is known and how much is being learned. Write
-    down the updates only for the parameters actually estimated, and
-    carry the rest through fixed.
-  \item Mention identifiability: $F$ and $H$ are determined only up to a
-    similarity transform, since $(F, H, x)$ and
-    $(AFA^{-1}, HA^{-1}, Ax)$ give the same law for $y$. So fix one of
-    them in practice.
-}
+There is one point here that a reader is more likely than not to get
+wrong, so we state it before deriving anything. \emph{Where a state
+appears linearly it is replaced by its smoothed mean; where it appears
+quadratically it is replaced by its second moment, which is the mean outer
+mean \emph{plus} the smoothed covariance.} The sums
+\eqref{eq:suff-stats} are second moments for exactly that reason.
+Dropping the covariance terms -- fitting as though the smoothed means were
+the true states -- gives an algorithm that still runs, still produces
+plausible numbers, and is wrong: it understates the noise covariances,
+because it credits the model with a precision the posterior does not
+claim.
 
-Figure~\ref{fig:em-cycle} draws the loop these equations close.  Filtering
+\begin{proof}[Derivation of \eqref{eq:m-step-dynamics}]
+Collect the terms of \eqref{eq:complete-data} involving $F$ and take the
+expectation under $q_j$. Up to constants this is
+\begin{equation*}
+  -\tfrac12 \sum_{t=1}^{T} \E_{q_j}\!\left[
+    (x_t - F x_{t-1})\tp Q^{-1} (x_t - F x_{t-1}) \right]
+  = -\tfrac12 \operatorname{tr}\!\left(
+    Q^{-1}\left[ S_{11} - F S_{10}\tp - S_{10} F\tp + F S_{00} F\tp \right]\right),
+\end{equation*}
+where the three sums are exactly \eqref{eq:suff-stats}: each expectation
+of a product of two states is a covariance plus an outer product of means,
+which is the point made above. Differentiating in $F$ and setting the
+result to zero gives $Q^{-1}(F S_{00} - S_{10}) = 0$, and since $Q^{-1}$
+is invertible, $F^{\ast} = S_{10} S_{00}^{-1}$. Substituting back and
+differentiating in $Q^{-1}$ gives
+$Q^{\ast} = \tfrac1T (S_{11} - F^{\ast} S_{10}\tp)$, the cross terms
+cancelling at $F = F^{\ast}$.
+\end{proof}
+
+The remaining updates follow the same way, with the measurement equation
+in place of the transition. Two further remarks. First, what is general
+and what is not: the E-step is the same machinery whatever is being
+estimated, because the posterior does not know which parameters we intend
+to update, whereas the M-step depends entirely on how much of
+$(F, Q, H, R)$ is unknown. In practice one writes down the updates only
+for the parameters actually being estimated and carries the rest through
+fixed, which is what the implementation of Section~\ref{sec:implementation}
+does.
+
+Second, identifiability. $F$ and $H$ are determined only up to a
+similarity transform: for any invertible $A$, the triple
+$(AFA^{-1}, HA^{-1}, Ax)$ induces exactly the same distribution over
+$y_{1:T}$ as $(F, H, x)$ does. Estimating both at once therefore cannot
+have a unique answer, and which representative EM returns depends on where
+it was started. The remedy is to fix one of them, usually by taking $H$ as
+known from the measurement process.
+
+Figure~\ref{fig:em-cycle} draws the loop these equations close. Filtering
 feeds smoothing, smoothing feeds the M-step, and the M-step returns the
 parameters the next filter pass runs with; every arrow in it is an
 algorithm already derived in Section~\ref{sec:methods}, and EM adds only
@@ -1044,16 +1130,16 @@ the instruction to go round.
 \end{figure}
 
 Because the filter evaluates \eqref{eq:loglik} exactly, the surface EM is
-climbing can be drawn and the climb watched.  Figure~\ref{fig:em-likelihood}
-does that for the drifting object of Section~\ref{sec:examples} taken in
-one dimension, where $Q$ and $R$ are single numbers and the parameter
-space is a plane.  Four runs started from four corners of that plane all
-reach the same maximum, which is also the largest value found by
-evaluating the likelihood on a grid -- the direct maximisation offered as
-a baseline in Section~5.1.  The log-likelihood increases at every step of
-every run, as alternating maximisation of the bound
-\eqref{eq:free-energy} promises it must, and increases
-slowly: some $120$ iterations to settle two numbers.
+climbing can be drawn and the climb watched.
+Figure~\ref{fig:em-likelihood} does that for the drifting object of
+Section~\ref{sec:examples} taken in one dimension, where $Q$ and $R$ are
+single numbers and the parameter space is a plane. Four runs started from
+four corners of that plane all reach the same maximum, which is also the
+largest value found by evaluating the likelihood on a grid -- the direct
+maximisation offered as a baseline in Section~\ref{sec:latent}. The
+log-likelihood increases at every step of every run, as alternating
+maximisation of the bound \eqref{eq:free-energy} promises it must, and
+increases slowly: some $120$ iterations to settle two numbers.
 
 \begin{figure}[t]
   \centering
@@ -1074,11 +1160,11 @@ slowly: some $120$ iterations to settle two numbers.
 
 That EM maximises the likelihood says nothing about whether the maximiser
 is near the truth, which is a question about sampling rather than about
-the algorithm.  Figure~\ref{fig:em-recovery} answers it by simulation:
-the estimates concentrate on the parameters that generated the data as
-the sequence lengthens, and the spread of the replications narrows with
-it.  Both panels hold $F$ and $H$ fixed at their true values, which is
-the identifiability caveat above being obeyed rather than discussed.
+the algorithm. Figure~\ref{fig:em-recovery} answers it by simulation: the
+estimates concentrate on the parameters that generated the data as the
+sequence lengthens, and the spread of the replications narrows with it.
+Both panels hold $F$ and $H$ fixed at their true values, which is the
+identifiability caveat above being obeyed rather than discussed.
 
 \begin{figure}[t]
   \centering
@@ -1101,23 +1187,23 @@ the identifiability caveat above being obeyed rather than discussed.
 
 \subsection{Misspecification and filter stability}
 
-\guide{
-  \item Ask the practical question: what if the parameters we filter with
-    are not the ones that generated the data?
-}
+A practical question remains. Nothing guarantees that the parameters we
+filter with are the ones that generated the data -- EM returns an
+estimate, estimates carry error, and in an application the model class
+itself may be wrong. What does that cost?
 
 The honest way to find out is an experiment rather than a theorem.
 Figure~\ref{fig:misspecification} simulates from the drifting object of
 Section~\ref{sec:examples}, filters with a process covariance $cQ$ instead
 of the true $Q$, and measures the damage twice: by RMSE against the true
-state, and by the NEES of Section~\ref{sec:implementation}.  The two
-diagnostics disagree sharply.  Across a range of $c$ spanning a factor of
+state, and by the NEES of Section~\ref{sec:implementation}. The two
+diagnostics disagree sharply. Across a range of $c$ spanning a factor of
 $256$ the RMSE changes by less than half, because a Kalman gain that is
 somewhat too large or too small still points the right way; the mean NEES
 moves by an order of magnitude and leaves its acceptance interval in both
-directions.  Too small a $c$ and the filter trusts its own dynamics and
+directions. Too small a $c$ and the filter trusts its own dynamics and
 reports error bars far too narrow; too large and it chases the
-measurements and reports them far too wide.  Point estimates survive
+measurements and reports them far too wide. Point estimates survive
 misspecification that makes the reported uncertainty worthless, and only
 one of the two numbers notices.
 
@@ -1145,6 +1231,15 @@ parameters implies a small error in the filtered state:
   \lVert m_t - m_{t,\ast} \rVert \leq \varepsilon' .
   \label{eq:stability}
 \end{equation}
+For a detectable and stabilisable pair the answer is yes, uniformly in
+$t$: the filter is exponentially stable, so the influence of an incorrect
+gain decays rather than accumulating, and the two filtered sequences stay
+within a bound proportional to $\varepsilon$. We cite this rather than
+prove it; the argument runs through the convergence of the Riccati
+recursion to its unique stabilising solution, for which see
+\cite{sarkka2023}. What Figure~\ref{fig:misspecification} adds is the
+observation that \eqref{eq:stability} is a statement about the filtered
+\emph{mean} alone, and that the covariance enjoys no such protection.
 
 % =====================================================================
 \section{Implementation and numerics}\label{sec:implementation}

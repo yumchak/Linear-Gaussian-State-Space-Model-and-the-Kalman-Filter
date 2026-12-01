@@ -863,7 +863,7 @@ def fit_network(
     y,
     n_agents: int,
     penalty: float = 0.0,
-    penalty_kind: str = "group",
+    penalty_kind: str = "entry",
     mask: Optional[np.ndarray] = None,
     estimate_Q: bool = True,
     max_iter: int = 100,
@@ -878,11 +878,16 @@ def fit_network(
     which rather than the modeller deciding in advance.  Each agent's own
     dynamics, the diagonal blocks, are left unpenalised.
 
-    The default ``size`` is the Frobenius norm, which keeps or drops a
-    whole edge: whether agent j influences agent i is one question, not
-    d^2 of them.  Pass ``penalty_kind="entry"`` for the entrywise
-    absolute-value penalty instead, which is sparser but no longer a
-    statement about edges.
+    The default ``size`` is the entrywise absolute sum, so the objective
+    is the one the report states,
+
+        max_theta  log p(y) - lambda * sum_{i != j} ||B_ij||_1,
+
+    and the M-step is the lasso of Example 5.1 again.  Pass
+    ``penalty_kind="group"`` for the Frobenius norm instead, which keeps
+    or drops a whole edge rather than thresholding its entries one by
+    one -- better suited to asking whether an edge exists at all, but a
+    different objective from the one written down.
 
     A known drift ``u`` on the model is treated as known, exactly as
     :func:`lgssm.fit_em` treats it: the transition is fitted to
@@ -907,7 +912,8 @@ def fit_network(
     penalty : float
         The lambda of the objective.  Zero recovers ordinary EM for F.
     penalty_kind : str
-        ``"group"`` (default) or ``"entry"``; see above.
+        ``"entry"`` (default, the report's objective) or ``"group"``;
+        see above.
     mask : (N*d, N*d) bool array, optional
         Which entries of the transition are free.  Entries that are
         ``False`` stay at their value in ``model`` for the whole fit, so

@@ -90,10 +90,11 @@ rather than one $Nd$-dimensional one, agreeing with `kalman_filter(model.stacked
 machine precision. `fit_mean_field` estimates $(A, B, Q, R)$ by EM with the coupling structure
 respected — one regression in $2d$ unknowns whatever $N$ is, rather than a free $Nd \times Nd$
 transition. For a general network, `network_model` assembles the stacked model from its
-$d \times d$ blocks and `fit_network` fits it by EM with a group penalty
-$\lambda\sum_{i \neq j}\lVert B_{ij}\rVert_F$ on the off-diagonal blocks, so the data chooses
-the edges and each one is kept or dropped entire — whether agent $j$ influences agent $i$ is one
-question, not $d^2$ of them. Pass `penalty_kind="entry"` for the entrywise penalty instead. A
+$d \times d$ blocks and `fit_network` fits it by EM under the report's own objective,
+$\log p_\theta(y_{1:T}) - \lambda\sum_{i \neq j}\lVert B_{ij}\rVert_1$, so the data chooses the
+edges and the penalised M-step is the lasso of Example 5.1 again. Pass `penalty_kind="group"`
+for the Frobenius variant, which keeps or drops a whole edge rather than thresholding entries
+one at a time. A
 known drift is treated as known, as in `fit_em`, so the transition is fitted to $x_t - u_t$; at
 zero penalty the M-step reproduces the closed form exactly. `transition_mask` restricts which
 entries are estimated at all — an a priori network, or a rule such as "interactions act on
