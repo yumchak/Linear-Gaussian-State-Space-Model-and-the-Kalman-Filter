@@ -54,9 +54,13 @@ modelled velocity by $0.4\,\mathrm{m/s}$ over one step at 5 Hz. The
 player's actual movement also depends on existing velocity, the other
 neighbour and noise.
 
-**Either sign can be tactical coordination.** A full-back moving out to
-press while the centre-back covers inside is a reason a *positive*
-coefficient could be meaningful. Do not treat negative as "good".
+**Either sign can be tactical coordination.** A positive
+$A_{\mathrm{LCB},\mathrm{LB}}$ means the left-back's position contributes
+acceleration *away* from the left-back in the centre-back's equation. A
+full-back moving out to press while the centre-back covers inside is one
+possible reading of that; the pitch plot and the ball position are what
+let you judge whether it fits a given passage. Do not treat negative as
+"good" or positive as "uncoordinated".
 
 (Conversion from the earlier draft of this plan: $A_{ij} = -\beta_{ij}$.
 The arrow direction is unchanged; only the sign moves.)
@@ -112,16 +116,24 @@ fixed M-step. The final $\lambda$ is chosen on validation passages.
 
 ### Relation to equation (8.3)
 
-A block fixed by one scalar has two non-zero entries, each $\Delta t A_{ij}$,
-so $\lVert B_{ij}\rVert_1 = 2\Delta t\,|A_{ij}|$ and the penalties agree up
-to rescaling $\lambda$ by $2\Delta t$.
+**Conditional on how the norm is read.** `main.tex` writes
+$\lambda\sum_{i\neq j}\lVert B_{ij}\rVert_1$ without defining
+$\lVert\cdot\rVert_1$ on a matrix block. *If* it is the entrywise sum,
+then a block fixed by one scalar has two non-zero entries, each
+$\Delta t A_{ij}$, so $\lVert B_{ij}\rVert_1 = 2\Delta t\,|A_{ij}|$ and the
+penalties agree up to rescaling $\lambda$ by $2\Delta t$. Under the
+induced matrix 1-norm the factor differs. **Pin the definition down in
+§8.3 before the report claims equivalence** — it is your section, so this
+is a sentence you can simply write.
 
-**But state the restriction precisely.** The $+\Delta t A_{ij}$ terms land
-in the *diagonal* block, so the diagonal is not merely unpenalised — it is
-**tied** to the off-diagonals. Equation (8.3) assumes a free diagonal.
-This is (8.3) restricted to a subspace in which the diagonal is determined
-by the off-diagonal entries. Confirm the norm and the permitted diagonal
-structure in `main.tex` before claiming equivalence in the report.
+**And state the relation accurately.** $M(A) = M_0 + \sum A_{ij}E_{ij}$ is
+an *affine* family, not a subspace, since $M_0$ is fixed. The football
+model is therefore a **structured special case** of (8.3): the
+$+\Delta t A_{ij}$ terms land in the *diagonal* blocks, tying their
+position-to-velocity entries to the interaction weights. `main.tex` §8.1
+writes the diagonal blocks $A_i$ as free, which is what makes "specialises
+(8.3)" the right description. If the report were to fix the diagonal
+blocks instead, the equivalence would change.
 
 ### Three implementation tests
 
@@ -143,26 +155,46 @@ Laplacian eigenvalue $\mu > 0$ the mode is $1 \pm i\Delta t\sqrt{\mu}$, so
 
 $$|\lambda| = \sqrt{1 + \Delta t^2 \mu} > 1 .$$
 
-Explicit Euler on an undamped oscillator always grows. Measured on the
-adjacent chain with $A_{ij} = -0.2$ and $\Delta t = 0.2$:
+Explicit Euler on an undamped oscillator always grows, and **the spectrum
+depends on which network is active**, so it must be reported per network.
+Modes below are of the system after quotienting out the common
+translation; $\Delta t = 0.2$ throughout.
 
-| $d$ | translation mode | max relative mode | growth over 10 s (50 steps) |
-| --- | --- | --- | --- |
-| **1.00** (Sam's board) | 1.000000 | **1.013565** | **×1.96** |
-| 0.99 | 1.000000 | 1.008620 | ×1.54 |
-| **0.95** | 1.000000 | **0.988592** | ×0.56 |
+**M1, the adjacent chain** — all six arrows LB↔LCB, LCB↔RCB, RCB↔RB at
+$A_{ij} = -0.20$:
 
-Two things not to overstate:
+| $d$ | largest relative-mode modulus | raised to 50 |
+| --- | --- | --- |
+| **1.00** (Sam's board) | **1.013565** | **1.96** |
+| 0.99 | 1.008620 | 1.54 |
+| **0.95** | **0.988592** | 0.56 |
+
+**The Experiment 1 recovery network** — only LCB↔RCB active, at $-0.20$
+and $-0.25$, with **both full-backs isolated**:
+
+| $d$ | largest relative-mode modulus | raised to 50 |
+| --- | --- | --- |
+| 1.00 | 1.008960 | 1.56 |
+| 0.95 | **1.000000** | 1.00 |
+
+Three things not to overstate:
 
 - **×1.96 in ten seconds is not harmless.** It is the fastest mode's
   amplitude nearly doubling. It warrants a plot of simulated gaps and
   speeds, not a footnote. Independent short passages limit how long the
-  growth compounds, which is *why* the simulation design below uses many
-  ten-second passages rather than one long run.
-- **$d = 0.95$ is not "stable over any length" either.** Every *relative*
-  mode is strictly below one for this network — check it for any other
-  network before saying so — but the translation mode is exactly 1, so
-  process noise still lets the whole line drift.
+  growth compounds, which is *why* the design below uses many ten-second
+  passages rather than one long run.
+- **The "raised to 50" column describes modal decay, not trajectories.**
+  It is the amplitude factor of the fastest relative mode over fifty
+  steps. What actually happens to separations and speeds is what the
+  gap-and-speed plots are for.
+- **"Every relative mode is below one at $d = 0.95$" holds for M1 only.**
+  In the recovery network both full-backs have no interaction at all, so a
+  full-back displaced from the centre-backs neither decays nor grows: a
+  relative mode at exactly 1, **at any damping**. Damping cannot fix an
+  isolated player. Compute the spectrum separately for every network
+  before quoting a bound, and note that the translation mode is exactly 1
+  in all cases, so process noise still lets the whole line drift.
 
 **Decision:** keep Sam's $d = 1$ as the main specification, report the
 finite-horizon growth explicitly, and run $d = 0.95$ as a labelled
