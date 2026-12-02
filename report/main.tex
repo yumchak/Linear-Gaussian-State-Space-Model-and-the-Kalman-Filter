@@ -1414,114 +1414,158 @@ model and sees a flat line deserves to have been told why.
 \section{Interacting particle systems (Victor Sze)}\label{sec:ips}
 % =====================================================================
 
+Can we forecast a footballer's position one second ahead more accurately
+by learning which teammates matter than by using the team's average
+position? We study the ten outfield players of one team. The ball and
+each player's own movement enter every forecast. A simulation will test
+whether known links can be recovered, and match data will test whether
+learning those links improves prediction.
+
 \subsection{The model}\label{sec:ips-model}
 
-Each of $N$ agents has its own state $x^i_t \in \R^{d}$, and the agents
-influence one another through an \emph{interaction network} $B$:
+For player $i$, let $x_t^i=((X_t^i)\tp,(V_t^i)\tp)\tp\in\R^4$
+contain position and velocity on the pitch. Tracking supplies two noisy
+position coordinates per player. Let $b_t\in\R^2$ denote the observed
+ball position and let $\Delta$ be the time between frames. We propose
 \begin{equation}
-  x^i_t = A_i\, x^i_{t-1} + \sum_{j \neq i} B_{ij}\, x^j_{t-1} + q^i_t,
-  \qquad i = 1, \dots, N.
+  \begin{aligned}
+    X^i_{t+1} &= X^i_t+\Delta V^i_t+q^i_{x,t},\\
+    V^i_{t+1} &= \rho V^i_t+
+       \Delta\{\beta(b_t-X^i_t)+u^i_t\}+q^i_{v,t},
+       & y^i_t &= X^i_t+r^i_t .
+  \end{aligned}
   \label{eq:ips}
 \end{equation}
-Stacking the agents into $x_t = (x^1_t, \dots, x^N_t) \in \R^{Nd}$ turns
-\eqref{eq:ips} into a single LGSSM of dimension $Nd$,
+Here $\rho$ governs velocity persistence, $\beta$ governs the response
+to the ball and $u^i_t$ specifies the response to teammates. Stacking the
+ten states gives a 40-dimensional linear-Gaussian model with a known
+ball input and a 20-dimensional observation when all players are visible:
 \begin{equation}
-  x_t = \mathbf{M}\, x_{t-1} + q_t,
-  \qquad
-  \mathbf{M} =
-  \begin{pmatrix}
-    A_1 & B_{12} & \cdots & B_{1N}\\
-    B_{21} & A_2 & \cdots & B_{2N}\\
-    \vdots & & \ddots & \vdots\\
-    B_{N1} & B_{N2} & \cdots & A_N
-  \end{pmatrix},
+  x_{t+1}=\mathbf M x_t+D b_t+q_t,\qquad y_t=Hx_t+r_t.
   \label{eq:ips-stacked}
 \end{equation}
-so the methods of Section~\ref{sec:methods} apply unchanged.
 
 \guide{
-  \item Say what $B_{ij}$ \emph{means}: the strength with which agent $j$
-    influences agent $i$ at the next step. $B_{ij} = 0$ says agent $j$
-    has no direct effect on agent $i$. The matrix is not symmetric in
-    general -- influence can run one way.
-  \item Note the cost problem this creates: the stacked model has
-    dimension $Nd$, so a general Kalman filter step costs
-    $O\!\left((Nd)^3\right)$, cubic in the number of agents.
+  \item Compare three choices for $u^i_t$. Use zero for the baseline,
+    one common response to the team centre for the mean-field model,
+    and a weighted sum of relative teammate positions for the network model.
+  \item Use the left winger as an example. Two passages can have the same
+    team centre but different positions for the left-back. Explain why
+    those positions might improve the winger's forecast.
 }
 
 \subsection{Mean-field coupling and the decoupled filter}\label{sec:ips-meanfield}
 
-A special case is coupling through the group average
-$\bar{x}_{t-1} = \frac{1}{N}\sum_j x^j_{t-1}$, that is $A_i = A$ and
-$B_{ij} = B/N$ for every pair:
+Let $\bar X_t=N^{-1}\sum_{j=1}^N X_t^j$, with $N=10$. Give every player
+the same response coefficient $a$:
 \begin{equation}
-  x^i_t = A\, x^i_{t-1} + B\, \bar{x}_{t-1} + q^i_t .
+  u^i_t=a(X^i_t-\bar X_t).
   \label{eq:ips-meanfield}
 \end{equation}
+The football question here is how much we can predict from the movement
+of the team as a group.
 
 \guide{
-  \item Show that changing coordinates to the group average and the
-    deviations from it block-diagonalises $\mathbf{M}$, so the
-    $Nd$-dimensional filter splits into independent $d$-dimensional
-    filters. State the result as a proposition and prove it.
-  \item Then state the payoff precisely: the same exact answer at a cost
-    linear in $N$ rather than cubic. Confirm it with timings, reusing the
-    scaling experiment of Section~\ref{sec:implementation}.
-  \item Be clear that this is an exact reformulation, not an
-    approximation -- that is what makes it worth doing.
+  \item Show how an orthogonal change of coordinates gives one scaled
+    team-average state and nine contrasts. State sufficient conditions
+    for exact decoupling: common player dynamics, independent initial
+    errors and disturbances with common covariances across players, and
+    simultaneous observations with the same independent measurement
+    error law for each player.
+  \item Compare the joint and decoupled filters on the same simulated
+    observations under those conditions. Transform back and report the
+    maximum difference in filtered means and covariances. Agreement to
+    numerical precision checks the derivation.
+  \item Link to the timing study in Section~6. Illustrate how the cost
+    of the smaller filter updates grows with $N$ at fixed per-player
+    dimension. Report the cost of any coordinate transformations separately.
 }
 
 \subsection{Learning the interaction network}\label{sec:ips-learning}
 
-When $A$ and $B$ are not known, they are parameters to be estimated, and
-Section~\ref{sec:parameters} applies with $\theta = (A, B)$. Two levels:
-
-\guide{
-  \item \textbf{Simple starting point: fix the network a priori.} Set
-    $B_{ij} = 0$ for pairs that cannot plausibly interact -- agents far
-    apart, or in unrelated roles. This is dimension reduction decided in
-    advance: fewer parameters to estimate and a sparser $\mathbf{M}$.
-    Say how you chose which entries to zero, and admit that the choice is
-    an assumption.
-  \item \textbf{More advanced: learn the network from the data.} Estimate
-    $(A, B)$ by maximum likelihood with a penalty on $\{B_{ij}\}$ that
-    encourages sparsity, so the data decides which interactions exist
-    rather than you. Write the objective as below.
-  \item Connect the two sections: the penalised M-step is
-    Example~\ref{ex:lasso} again -- a sparsity penalty handled by the
-    same alternating argument that produced EM in the first place. That
-    link is worth making explicitly, because it is the reason both
-    appear in this report.
-  \item Say what you will compare: the a priori network against the
-    learned one, on recovery of the true $B$ in simulation and on fit in
-    the application.
-}
+In the specific-teammate model, let
+$u^i_t=\sum_{j\ne i}A_{ij}(X^i_t-X^j_t)$. Each scalar $A_{ij}$ controls
+one directed link from player $j$ to player $i$. A negative value
+contributes acceleration towards $j$ under this sign convention.
+Setting every $A_{ij}=a/N$ recovers \eqref{eq:ips-meanfield}. To learn
+which of the 90 candidate links to retain, fit the model using
 \begin{equation}
-  \hat{\theta}
-  = \arg\max_{\theta = (A, B)}
-    \left\{ \log p_\theta(y_{1:T}) - \lambda \sum_{i \neq j} \lVert B_{ij} \rVert_1 \right\}.
+  \hat\theta=\arg\max_{\theta}
+  \left\{\log p_\theta(y_{1:T}\mid b_{1:T})
+          -\lambda\sum_{i\ne j}|A_{ij}|\right\},
   \label{eq:ips-sparse}
 \end{equation}
+where the ball path is treated as an observed input in fitting.
+
+\guide{
+  \item Explain how $A_{ij}$ enters the block mapping player $j$'s
+    position into player $i$'s velocity, with the opposite contribution
+    on $i$'s own position. A zero coefficient removes this direct link.
+  \item Apply the EM procedure from Section~5. Use the joint Kalman
+    filter and RTS smoother for training, then update the coefficients
+    in the penalised M-step. Choose $\lambda$ on validation passages
+    drawn from the training set.
+}
 
 \subsection{Application}\label{sec:ips-application}
 
+\subsubsection{Experiment 1. Can we recover known interactions?}
 \guide{
-  \item Name the dataset here, and state what an agent is, what the state
-    $x^i_t$ is, and what is actually measured. Two candidates, to be
-    settled:
-  \item \textbf{Football.} Agents are the $11$ players of a team,
-    $x^i_t$ is position and velocity on the pitch, and the measurement is
-    the tracking data. The a priori network comes from playing position:
-    set $B_{ij} = 0$ for players who are far apart or in unrelated roles.
-    Note that this is a different dataset and question from
-    Section~\ref{sec:values}, which values players rather than tracking them.
-  \item \textbf{Traffic.} Agents are vehicles or road sensors, $x^i_t$ is
-    speed or flow, and the measurement is the loop-detector or probe
-    data. The a priori network comes from the road topology: only
-    adjacent segments interact directly.
-  \item Whichever is chosen, say early what is hidden and what is
-    observed, and check the data is actually obtainable before building
-    anything on it.
+  \item Simulate passages with a known sparse network. Include a
+    left-back-to-left-winger link with its reverse set to zero. Generate
+    noisy player positions and supply the ball input. Withhold the true
+    links and velocities from the estimator.
+  \item Repeat under two measurement-noise levels and across independent
+    simulations. Include a network with no links to check false detections.
+  \item Show the true and fitted networks side by side. Report the fraction
+    of true arrows recovered, the fraction of selected arrows that are
+    correct, and the error in their strengths. Use the results to judge
+    which individual arrows can be interpreted reliably.
+}
+
+\subsubsection{Experiment 2. Do teammate positions improve match forecasts?}
+\guide{
+  \item Identify the tracking dataset, team, matches, sampling interval
+    and usable open-play passages. Align roles and attacking direction,
+    convert coordinates to metres and split at substitutions. Hold out
+    whole matches where feasible, or contiguous passages otherwise.
+  \item Forecast the same ten players one second ahead with all three
+    models at identical times. Start from the filtered state. Hold the
+    ball at its last observed position across that second in every
+    model so that the forecast uses only information available at its start.
+  \item For each forecast, measure the distance in metres between
+    predicted and recorded position. Report the three average errors.
+    Subtract the learned-network error from the team-average error on
+    each held-out passage. A positive difference favours the learned
+    links. Summarise uncertainty across passages or matches.
+}
+
+\subsubsection{Follow-up analysis. Which players and phases account for the gain?}
+\guide{
+  \item Reuse the forecasts from Experiment 2. Compare gains for wingers,
+    strikers and other roles, and for passages beginning in and out of
+    possession. Fit on both phases together. This answers when a pooled
+    network improves prediction.
+  \item Preselect one direction, such as left-back to left winger.
+    Refit with that single coefficient fixed to zero, then compare
+    winger errors on the same passages. This checks the added predictive
+    value of the left-back while the other inputs are available.
+}
+
+\subsubsection{Discussion and conclusions}
+\guide{
+  \item Answer the main question with an error difference in metres and
+    its uncertainty. Explain how the recovery experiment affects
+    confidence in the estimated links.
+  \item If specific links help, a possible conclusion is:
+    \emph{The learned network reduced mean one-second error by [value]
+    metres relative to the team average. The largest gains occurred
+    for [role] during [phase].}
+  \item If the gain is small or uncertain, a possible conclusion is:
+    \emph{On these passages the team-average model forecast movement
+    about as accurately as the learned network, within [uncertainty].}
+    Confine statements about wing or striker links to predictive value
+    in the matches studied.
 }
 
 % =====================================================================

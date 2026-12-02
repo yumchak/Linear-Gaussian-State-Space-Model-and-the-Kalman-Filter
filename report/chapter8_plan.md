@@ -1,441 +1,387 @@
-# Chapter 8 — Modelling coordination in a football back four
+# Chapter 8 — Does knowing *which* teammates matter improve a one-second forecast?
 
-Victor Sze. Revised 1 December 2026.
+Working plan for Section 8 of the group report. It follows the section skeleton now
+committed in [`report/main.tex`](main.tex) (§8, `sec:ips`), which replaced both the
+original generic interacting-particle skeleton and this file's previous back-four plan.
+Where this document and `main.tex` disagree, `main.tex` is right and this file is stale.
 
-**Main question.** Does a defender's movement depend on the positions of
-neighbouring defenders differently when their team is in possession
-versus out of possession?
+**Main question.** Can we forecast a footballer's position one second ahead more
+accurately by learning which teammates matter than by using the team's average position?
 
-**Football performance question.** After the team loses the ball, is
-faster closing of the ball-side defensive gap associated with less
-forward progress by the opponent?
-
-The **six-link back-four model** is the centre of the chapter. It follows
-Sam's whiteboard, gives every coefficient a tactical reading, and lets the
-same players be compared across possession phases. The synthetic and
-lasso experiments answer a supporting question: how reliably can those
-interactions be estimated, and what happens if the data are allowed to
-choose the neighbours?
+Ten outfield players of one team. The ball and the player's own movement enter every
+forecast, in all three models, so the comparison isolates the teammate term and nothing
+else.
 
 ---
 
-## 1. The model, as on Sam's board
+## 0. What changed from the previous plan
 
-For defender $i$: true position $X^i_t \in \mathbb{R}^2$, velocity
-$V^i_t \in \mathbb{R}^2$, observed tracking position $Y^i_t \in \mathbb{R}^2$.
-One defender's hidden state is $(X^i_t, V^i_t) \in \mathbb{R}^4$.
+The previous version of this file planned a back four, four players, in- versus
+out-of-possession coefficients, and a gap-closure-against-opponent-progression analysis.
+That is superseded. The differences that cost work:
 
-$$X^i_t = X^i_{t-1} + \Delta t\, V^i_{t-1} + \varepsilon^i_{x,t},
-\qquad \varepsilon^i_{x,t} \sim \mathcal{N}(0, \sigma_x^2 I_2)$$
+| | previous plan | this plan |
+|---|---|---|
+| Players | 4 (back four) | **10 outfield** |
+| State | 16-dimensional | **40-dimensional**, 20 observed |
+| Candidate links | 12 | **90** |
+| Ball | absent | **a known input** $Db_t$ |
+| Velocity | undamped | **persistence $\rho$** |
+| Models compared | M0–M3, M3 vs M1 headline | **zero / mean-field / network** |
+| Headline result | in- vs out-of-possession difference | **one-second forecast error, in metres** |
+| Possession | the main comparison | demoted to a follow-up breakdown |
 
-$$V^i_t = V^i_{t-1} + \Delta t \sum_{j \neq i} A_{ij}\bigl(X^i_{t-1} - X^j_{t-1}\bigr) + \varepsilon^i_{v,t},
-\qquad \varepsilon^i_{v,t} \sim \mathcal{N}(0, \sigma_v^2 I_2)$$
+Two things carry over unchanged and both still matter: the **sign convention** (§1) and
+the **structured-estimator gap** (§4), which is still the critical path.
 
-$$Y^i_t = X^i_t + \varepsilon^i_{y,t},
-\qquad \varepsilon^i_{y,t} \sim \mathcal{N}(0, \sigma_y^2 I_2)$$
+---
 
-Errors independent across players, times and noise types in the baseline.
-A back four gives a **16-dimensional hidden state** and **8 observed
-coordinates per frame**.
+## 1. The model
+
+Per player $i$, state $x^i_t=((X^i_t)^\top,(V^i_t)^\top)^\top\in\mathbb R^4$ — position
+and velocity on the pitch. $b_t\in\mathbb R^2$ is the observed ball position, $\Delta$ the
+frame interval. Equation (8.1):
+
+$$X^i_{t+1}=X^i_t+\Delta V^i_t+q^i_{x,t},\qquad
+V^i_{t+1}=\rho V^i_t+\Delta\bigl\{\beta(b_t-X^i_t)+u^i_t\bigr\}+q^i_{v,t},\qquad
+y^i_t=X^i_t+r^i_t.$$
+
+Only position is measured; velocity is inferred. This is §2.5's drifting object, one copy
+per player, plus a ball anchor and a teammate term.
+
+### As matrices
+
+Writing $\sigma_i=\sum_{j\neq i}A_{ij}$, the stacked transition $\mathbf M$ has blocks
+
+$$\mathbf M_{ii}=\begin{pmatrix}I_2&\Delta I_2\\[2pt]\Delta(\sigma_i-\beta)I_2&\rho I_2\end{pmatrix},
+\qquad
+\mathbf M_{ij}=\begin{pmatrix}0&0\\[2pt]-\Delta A_{ij}I_2&0\end{pmatrix}\ (j\neq i),$$
+
+and the ball enters as a **known additive drift**
+
+$$u_t=Db_t,\qquad D=\mathbf 1_{10}\otimes\begin{pmatrix}0\\ \Delta\beta I_2\end{pmatrix}\in\mathbb R^{40\times 2}.$$
+
+Two consequences worth stating in the report:
+
+- The drift is **identical across players**. That is what makes §3's decoupling result work.
+- $\beta$ appears in $\mathbf M$ *and* in $D$. It is one scalar tied across the transition
+  matrix and the input matrix — see §4.
 
 ### Sign convention — fixed, and it matters everywhere
 
-The arrow is $j \to i$: player $j$'s position enters player $i$'s velocity
-equation. Because Sam writes the difference as $X^i - X^j$, **attraction
-is a negative coefficient.**
+$u^i_t=\sum_{j\neq i}A_{ij}(X^i_t-X^j_t)$, with the difference written $X^i-X^j$. So
 
-$$A_{\mathrm{LCB},\mathrm{LB}} < 0 \;\Longleftrightarrow\;
-\text{the left-back's position contributes acceleration \emph{towards} the left-back.}$$
+> **a negative $A_{ij}$ is acceleration towards player $j$.**
 
-Illustratively: if the left-back is 10 m to the left of the left
-centre-back and $A_{\mathrm{LCB},\mathrm{LB}} = -0.2\,\mathrm{s}^{-2}$,
-that term contributes $2\,\mathrm{m/s^2}$ to the left, changing the
-modelled velocity by $0.4\,\mathrm{m/s}$ over one step at 5 Hz. The
-player's actual movement also depends on existing velocity, the other
-neighbour and noise.
+Every figure, table and sentence must agree with this. The report should also say that
+neither sign is "good": a positive coefficient can be a full-back stepping away to press
+while a teammate covers the space behind.
 
-**Either sign can be tactical coordination.** A positive
-$A_{\mathrm{LCB},\mathrm{LB}}$ means the left-back's position contributes
-acceleration *away* from the left-back in the centre-back's equation. A
-full-back moving out to press while the centre-back covers inside is one
-possible reading of that; the pitch plot and the ball position are what
-let you judge whether it fits a given passage. Do not treat negative as
-"good" or positive as "uncoordinated".
+### The three models
 
-(Conversion from the earlier draft of this plan: $A_{ij} = -\beta_{ij}$.
-The arrow direction is unchanged; only the sign moves.)
+| | $u^i_t$ | free teammate parameters |
+|---|---|---|
+| **Baseline** | $0$ | 0 |
+| **Mean-field** | $a(X^i_t-\bar X_t)$ | 1 |
+| **Network** | $\sum_{j\neq i}A_{ij}(X^i_t-X^j_t)$ | 90 |
 
-### The four models
-
-| | Allowed links | Free weights | Purpose |
-| --- | --- | ---: | --- |
-| **M0** Independent | all $A_{ij} = 0$ | 0 | how well does each defender's own motion predict his next position? |
-| **M1** Adjacent, pooled | LB↔LCB, LCB↔RCB, RCB↔RB | 6 | local coordination, with the links specified in advance |
-| **M2** Learned, pooled | all 12 directed links among the four | 12 | which links do the data support? |
-| **M3** Adjacent, possession-specific | M1's six arrows, separate in/out weights | 12 | **the main question** |
-
-Each also carries $\sigma_x^2, \sigma_v^2, \sigma_y^2$, initially shared
-across players and phases. **M3 against M1 is the headline comparison.**
-M2 against M1 answers a different question about choosing neighbours.
+$A_{ij}=a/N$ for every pair recovers the mean-field model exactly:
+$\sum_{j\neq i}(a/N)(X^i-X^j)=a(X^i-\bar X)$. So the three models are nested, which is
+what makes the error comparison in §8 a fair one.
 
 ---
 
-## 2. The estimator — fix it before interpreting any arrow
+## 2. Parameters, and which are tied
 
-Write the stacked transition as
+$\theta=(\rho,\ \beta,\ \{A_{ij}\}_{i\neq j},\ Q,\ R)$.
 
-$$M(A) = M_0 + \sum_{i \neq j} A_{ij} E_{ij},$$
+| parameter | entries of $(\mathbf M, D)$ it controls |
+|---|---|
+| $\rho$ | the $\rho I_2$ sub-block of all 10 diagonal blocks — 20 entries |
+| $\beta$ | $-\Delta\beta$ in all 10 diagonal blocks **and** all of $D$ — 40 entries |
+| each $A_{ij}$ | $-\Delta A_{ij}$ twice in block $(i,j)$, $+\Delta A_{ij}$ twice in block $(i,i)$ — 4 entries |
 
-with $M_0$ holding the constant-velocity dynamics. For the arrow
-$j \to i$, the pattern $E_{ij}$ adds $+\Delta t I_2$ from player $i$'s own
-position into his velocity and $-\Delta t I_2$ from player $j$'s position
-into that same velocity. **One scalar controls both coordinates and both
-signs.**
+Count what the tying buys, at $N=10$:
 
-A zero mask cannot express this — it says only *where* entries are
-allowed, not that they are tied. `fit_network` currently estimates free
-permitted entries, so it needs this structured parametrisation.
+| parametrisation | free off-diagonal parameters |
+|---|---|
+| unrestricted blocks | 90 × 16 = **1440** |
+| `transition_mask(pattern=velocity rows × position columns)` | 90 × 4 = **360** |
+| **this plan's structured form** | **90** |
 
-**E-step.** Joint Kalman filter and RTS smoother. Keep the smoothed
-means, second moments and **lag-one cross-moments** — the last because the
-velocity residual contains states at both $t$ and $t-1$.
-
-**M-step.** With the noise covariance held fixed for the coefficient
-update, the objective is
-
-$$\min_a \;\; \tfrac12 a^\top G a - h^\top a + \lambda \sum_k |a_k|,$$
-
-where $a$ lists the allowed $A_{ij}$. For M1 and M3 set $\lambda = 0$ and
-solve the quadratic. For M2 use coordinate descent to a recorded
-tolerance. Update the three noise variances from the expected squared
-residuals, accounting for smoother uncertainty.
-
-$\lVert h\rVert_\infty$ is the exact threshold above which every
-coefficient is zero, which sets the scale of the $\lambda$ grid for a
-fixed M-step. The final $\lambda$ is chosen on validation passages.
-
-### Relation to equation (8.3)
-
-**Conditional on how the norm is read.** `main.tex` writes
-$\lambda\sum_{i\neq j}\lVert B_{ij}\rVert_1$ without defining
-$\lVert\cdot\rVert_1$ on a matrix block. *If* it is the entrywise sum,
-then a block fixed by one scalar has two non-zero entries, each
-$\Delta t A_{ij}$, so $\lVert B_{ij}\rVert_1 = 2\Delta t\,|A_{ij}|$ and the
-penalties agree up to rescaling $\lambda$ by $2\Delta t$. Under the
-induced matrix 1-norm the factor differs. **Pin the definition down in
-§8.3 before the report claims equivalence** — it is your section, so this
-is a sentence you can simply write.
-
-**And state the relation accurately.** $M(A) = M_0 + \sum A_{ij}E_{ij}$ is
-an *affine* family, not a subspace, since $M_0$ is fixed. The football
-model is therefore a **structured special case** of (8.3): the
-$+\Delta t A_{ij}$ terms land in the *diagonal* blocks, tying their
-position-to-velocity entries to the interaction weights. `main.tex` §8.1
-writes the diagonal blocks $A_i$ as free, which is what makes "specialises
-(8.3)" the right description. If the report were to fix the diagonal
-blocks instead, the equivalence would change.
-
-### Three implementation tests
-
-1. **Direction and sign.** Two players at known positions, zero initial
-   velocity, zero noise, only $A_{12} < 0$ active. Player 1 must
-   accelerate towards player 2; player 2 must keep his velocity.
-2. **Translation.** Add the same vector to every position. The predicted
-   velocity changes must be identical.
-3. **Optimisation.** At $\lambda = 0$ the coefficient update must match
-   the direct least-squares solution on a full-rank example. At large
-   $\lambda$ every allowed coefficient must go to zero.
+Against 20 observed channels per frame. The structured form is a factor of four below the
+best the existing mask can do and sixteen below unrestricted, and it is the only one of
+the three in which a single number *is* one directed link.
 
 ---
 
-## 3. Stability — measured, not assumed
+## 3. Mean-field coupling and the decoupled filter (§8.2)
 
-The relative-position form does **not** make the model stable. For a
-Laplacian eigenvalue $\mu > 0$ the mode is $1 \pm i\Delta t\sqrt{\mu}$, so
+With $A_{ij}=a/N$ the model fits `MeanFieldIPS` exactly, which builds
+$\mathbf M=I_N\otimes A+(\mathbf{1}\mathbf{1}^\top/N)\otimes B$:
 
-$$|\lambda| = \sqrt{1 + \Delta t^2 \mu} > 1 .$$
+$$A=\begin{pmatrix}I&\Delta I\\ \Delta(a-\beta)I&\rho I\end{pmatrix},
+\qquad B=\begin{pmatrix}0&0\\ -\Delta a I&0\end{pmatrix}.$$
 
-Explicit Euler on an undamped oscillator always grows, and **the spectrum
-depends on which network is active**, so it must be reported per network.
-Modes below are of the system after quotienting out the common
-translation; $\Delta t = 0.2$ throughout.
+Check: the diagonal block is $A+B/N$, giving $\Delta(a-\beta)-\Delta a/N=
+\Delta(a(N-1)/N-\beta)=\Delta(\sigma_i-\beta)$ ✓, and the off-diagonal is
+$B/N$, giving $-\Delta a/N=-\Delta A_{ij}$ ✓. Confirmed to machine precision by
+`scripts/check_ips_model.py`, which is worth keeping because the off-by-one-block mistake
+here (reading the diagonal as $A$ rather than $A+B/N$) is silent and plausible.
 
-**M1, the adjacent chain** — all six arrows LB↔LCB, LCB↔RCB, RCB↔RB at
-$A_{ij} = -0.20$:
+### Sufficient conditions for exact decoupling
 
-| $d$ | largest relative-mode modulus | raised to 50 |
-| --- | --- | --- |
-| **1.00** (Sam's board) | **1.013565** | **1.96** |
-| 0.99 | 1.008620 | 1.54 |
-| **0.95** | **0.988592** | 0.56 |
+As §8.2's first bullet asks: common player dynamics ($A_i\equiv A$, $B_{ij}\equiv B/N$),
+independent initial errors with a common covariance $P_0$ per player, disturbances with a
+common $Q$ and independent across players, and simultaneous observations with the same
+independent measurement law $(H,R)$ for every player. Under these, the orthogonal change
+of coordinates with $\mathbf 1/\sqrt N$ first block-diagonalises $\mathbf M$ into one
+team-average mode with transition $A+B$ and nine contrast modes each with transition $A$.
 
-**The Experiment 1 recovery network** — only LCB↔RCB active, at $-0.20$
-and $-0.25$, with **both full-backs isolated**:
+### The ball input does not break it — it drives only the team-average mode
 
-| $d$ | largest relative-mode modulus | raised to 50 |
-| --- | --- | --- |
-| 1.00 | 1.008960 | 1.56 |
-| 0.95 | **1.000000** | 1.00 |
+$u_t=Db_t$ is the same vector for every player, so it is a multiple of $\mathbf 1_{10}$ in
+the player index. The contrast rows of the basis are orthogonal to $\mathbf 1$, so
 
-Three things not to overstate:
+> the ball input projects **entirely onto mode 0**; the nine contrast modes have zero
+> drift.
 
-- **×1.96 in ten seconds is not harmless.** It is the fastest mode's
-  amplitude nearly doubling. It warrants a plot of simulated gaps and
-  speeds, not a footnote. Independent short passages limit how long the
-  growth compounds, which is *why* the design below uses many ten-second
-  passages rather than one long run.
-- **The "raised to 50" column describes modal decay, not trajectories.**
-  It is the amplitude factor of the fastest relative mode over fifty
-  steps. What actually happens to separations and speeds is what the
-  gap-and-speed plots are for.
-- **"Every relative mode is below one at $d = 0.95$" holds for M1 only.**
-  In the recovery network both full-backs have no interaction at all, so a
-  full-back displaced from the centre-backs neither decays nor grows: a
-  relative mode at exactly 1, **at any damping**. Damping cannot fix an
-  isolated player. Compute the spectrum separately for every network
-  before quoting a bound, and note that the translation mode is exactly 1
-  in all cases, so process noise still lets the whole line drift.
+This is the nicest piece of theory available in §8.2 and it is cheap to state and check.
+It also says something football-wise: under mean-field coupling the ball moves the team's
+centre and nothing about its shape. **Confirmed**: in mode coordinates the drift is
+$\sqrt N$ times the per-player drift on mode 0 and exactly zero on the nine contrast
+modes (`scripts/check_ips_model.py`, claim 3).
 
-**Decision:** keep Sam's $d = 1$ as the main specification, report the
-finite-horizon growth explicitly, and run $d = 0.95$ as a labelled
-sensitivity check. Compare simulated gaps and speeds under both on the
-same ten-second horizon, so there is evidence about whether the numerical
-growth matters at the timescale of the football question.
+**Implementation.** `MeanFieldIPS` has no drift field at all, so this needs adding
+(§6). The test is the one §8.2's second bullet asks for: run the joint filter on the
+stacked model with $u_t=Db_t$, run the decoupled filter with drift $\propto\Delta\beta b_t$
+on mode 0 and zero elsewhere, transform back, and report the maximum difference in
+filtered means and covariances. Agreement to numerical precision checks the derivation.
+
+### Timing, linked to §6 of the report
+
+`scripts/verify_decoupling.py` already sweeps $N$ at fixed $d$ and times both routes, so
+the first half of §8.2's third bullet is done. The second half — *"report the cost of any
+coordinate transformations separately"* — is not: the transform is currently timed inside
+the decoupled total. Breaking it out is a small edit to that script.
 
 ---
 
-## 4. Football feasibility — do this *alongside* the estimator
+## 4. The estimator — the critical path
 
-Synthetic recovery cannot tell you whether the dataset contains enough
-identifiable turnovers.
+`fit_network` maximises exactly the objective the report writes down,
 
-1. **Inspect one match and one clear loss of possession.** Plot the ball
-   and the four defenders from a few seconds before to a few seconds
-   after. Check identities, pitch dimensions, attacking direction, and
-   agreement between event time and tracking time.
-2. **Identify back-four passages.** Record who played each role, how roles
-   were assigned, and when substitutions or shape changes make the labels
-   unreliable. **Keep role identities fixed within a passage** —
-   re-sorting players by horizontal position each frame can silently swap
-   two defenders during exactly the movement being studied.
-3. **Define possession from the focal team's perspective.** Document the
-   handling of disputed touches, loose balls, stoppages and restarts.
-   Preserve the state trajectory across clear live turnovers.
-4. **Metres and seconds.** 5 Hz, so $\Delta t = 0.2$ s. **Keep absolute
-   pitch coordinates** and orient the pitch consistently — subtracting the
-   back-four centroid every frame would remove the collective retreat that
-   may be the thing worth describing.
-5. **Count usable events.** Per team and match: back-four minutes, minutes
-   in and out of possession, clear open-play losses, regains within two
-   seconds, and events with measurable later progression.
+$$\hat\theta=\arg\max_\theta\Bigl\{\log p_\theta(y_{1:T}\mid b_{1:T})-\lambda\sum_{i\neq j}|A_{ij}|\Bigr\},$$
 
-**First deliverable: one annotated turnover pitch plot and one
-feasibility table.** That is enough to choose the dataset before building
-the pipeline.
+by penalised EM with a proximal-gradient M-step, and it already handles a time-varying
+known drift correctly, per step. **But it fits free matrix entries under a boolean mask,
+and this model needs one scalar per directed link.** A mask says which entries are
+*allowed*; it cannot say that four entries are *the same number*. So:
 
----
+> `fit_network` cannot express equation (8.1). Every experiment downstream waits on a
+> structured estimator.
 
-## 5. Experiment 1 — recover a known network in simulation
+What it has to do: parametrise the transition as
 
-Can the estimator recover magnitudes when the links are known? Can it
-discover the links when all twelve are candidates?
+$$\mathbf M(\rho,\beta,A)=\mathbf M_0+\rho\,E_\rho+\beta\,E_\beta+\sum_{i\neq j}A_{ij}E_{ij},
+\qquad D(\beta)=\beta\,D_1,$$
 
-- **Generate.** Four players, only the two centre-back arrows active, with
-  **distinct** negative values in the two directions so a transposed
-  implementation is detectable. Record the planted values, the three noise
-  variances, initial positions and velocities, and $\Delta t$.
-- **Vary the data.** 50 transitions per passage at 5 Hz, then 5, 10, 20
-  and 40 independent passages — 250 to 2000 transitions with no trajectory
-  longer than ten seconds (see §3). Vary starting positions across
-  passages. Inspect separations and speeds over that horizon. Ten
-  replications per condition, showing their spread.
-- **Fit twice.** First with the correct two-arrow network, estimating its
-  weights. Then with all twelve candidates under penalised EM, choosing
-  $\lambda$ on independent validation passages by predictive likelihood.
-  **Reserve the planted labels for evaluation only.**
-- **Measure.** Signed estimation error per arrow for the known network.
-  True arrows recovered out of two and false arrows selected out of ten
-  for the learned one, with the selection threshold declared in advance.
+with fixed basis matrices, and run the penalised M-step in those coordinates instead. The
+objective is unchanged — a scalar-controlled block has two non-zero entries, so
+$\lVert B_{ij}\rVert_1=2\Delta|A_{ij}|$ and the entrywise penalty is the scalar penalty up
+to the constant $2\Delta$, which is absorbed into $\lambda$. **§8.3 needs one sentence
+pinning down that $\lVert\cdot\rVert_1$ means the entrywise sum on a block** before the
+report can claim the two forms agree.
 
-**Figure 1 — recovery against sample size.** Panel A: estimated weights
-against total transitions, with the planted values as horizontal lines.
-Panel B: true and false selection rates, with variability across
-replications.
+### $\beta$ is the awkward one
 
-**Figure 2 — regularisation path.** The twelve coefficients against
-$\lambda$ for one prespecified simulation; the two planted arrows
-coloured, the other ten grey, the validation choice marked.
+$\beta$ is tied across $\mathbf M$ and $D$, and nothing in the library ties a parameter
+across the transition and the drift — the drift is treated as wholly known. Two routes:
 
-**What this decides:** reliable known-link estimation with weak discovery
-would still support the six-link football analysis — it would only limit
-claims about links found by lasso.
+1. **Profile it.** Fix $\beta$ on a small grid, fit everything else for each value, keep
+   the best by held-out likelihood. Then $u_t$ stays known and `fit_network`'s drift
+   handling applies untouched. *Recommended for the first pass* — it is the cheap route
+   and $\beta$ is one scalar.
+2. **Estimate it jointly** in the structured M-step, which needs the drift's dependence on
+   $\theta$ carried through. More code, and only worth it if the profiled likelihood turns
+   out to be flat in $\beta$.
+
+### Three implementation tests before any interpretation
+
+1. **Direction and sign.** Plant a single link $A_{12}<0$ in a two-player simulation.
+   Player 1 must accelerate *towards* player 2, and the fitted coefficient must come back
+   in the $(1,2)$ slot with a negative sign — not the $(2,1)$ slot.
+2. **Translation.** Shift every player and the ball by a constant. All relative positions
+   are unchanged, so the fitted $A$ and $\rho$ must be unchanged and only the initial mean
+   should move.
+3. **Optimisation.** With $\lambda=0$ the structured fit must reach a penalised objective
+   no worse than `fit_network`'s masked fit on the same data, because the structured model
+   is a restriction of the masked one. And the recorded objective must be monotone, which
+   `NetworkFit.objective` lets a test check rather than trust.
 
 ---
 
-## 6. Experiment 2 — does teammate position improve prediction?
+## 5. Stability — re-derive, do not reuse the old number
 
-Fit M0, M1, M2 on the same training passages; tune M2 on validation
-passages. Keep whole passages together; same held-out frames,
-initialisation and scoring for all models. With several matches, hold out
-an entire match; with one, describe it as within-match generalisation.
+The previous plan measured an unconditionally unstable model, $|\lambda|=\sqrt{1+\Delta^2\mu}>1$.
+**That finding does not transfer.** This model has two stabilising terms the old one
+lacked: velocity persistence $\rho$ and the ball anchor $-\Delta\beta X^i$.
 
-Per test passage: mean one-step predictive log-likelihood per frame,
-scored *before* that frame's observation is used; two-dimensional RMSE in
-metres, defined identically across fits; paired improvement over M0 so
-difficult passages are compared against themselves; and which arrows M2
-selects, including which of the six adjacent ones recur across splits.
+For the baseline ($A=0$), each coordinate has transition
+$\begin{pmatrix}1&\Delta\\-\Delta\beta&\rho\end{pmatrix}$, characteristic polynomial
+$\lambda^2-(1+\rho)\lambda+(\rho+\Delta^2\beta)$. Both roots lie inside the unit circle iff
 
-**Figure 3 — held-out improvement by passage.** One row per passage, two
-points for M1's and M2's gain over M0, with a zero line. RMSE and
-selected-link counts in an accompanying table.
+$$\beta>0 \quad\text{and}\quad \rho+\Delta^2\beta<1.$$
 
-A small gain is still interpretable: at 5 Hz a defender's current velocity
-already predicts his next position closely.
+Both parts bind, and the first is the more interesting one. **With $\beta=0$ the
+polynomial factors as $(\lambda-1)(\lambda-\rho)$: there is an exact unit root at every
+$\rho$**, because position with no anchor is a driftless integrator. So the ball term is
+not a refinement, it is what makes the model stable at all — worth a sentence in §8.1.
 
----
+The second part is tight but narrow. At 25 fps, $\Delta^2=0.0016$, so $\rho<1-0.0016\beta$:
+with $\beta=1$ that is $\rho<0.9984$, and **$\rho=1$ is unstable for every $\beta>0$**,
+since $\rho+\Delta^2\beta=1+\Delta^2\beta>1$. A fitted $\rho$ at or above 1 is a result to
+report, not to wave through.
 
-## 7. Experiment 3 — coordination in and out of possession
+With a network the diagonal argument replaces $\beta$ by $\beta-\sigma_i$, so attractive
+links ($\sigma_i<0$) help and repulsive ones can cancel the anchor — but that is intuition
+only, and the full $\mathbf M$ needs its spectral radius computed numerically for each
+fitted network, reported per network.
 
-**The main experiment.** With $S_{t-1} \in \{\text{in}, \text{out}\}$ the
-possession state at the start of the transition,
-
-$$V^i_t = V^i_{t-1} + \Delta t \sum_{j \in \mathcal{N}(i)} A^{S_{t-1}}_{ij}\bigl(X^i_{t-1} - X^j_{t-1}\bigr) + \varepsilon^i_{v,t},$$
-
-with $\mathcal{N}(i)$ the adjacent defensive roles. The observed label
-selects the transition matrix. Run the filter continuously through live
-turnovers; share the three noise variances across phases initially.
-
-**Two comparisons.**
-
-1. **Predictive.** Does M3 beat M1 on held-out log-likelihood? Report
-   overall and separately on in- and out-of-possession frames, with frame
-   counts.
-2. **Tactical.** Per arrow, $D_{ij} = \widehat{A}^{\text{out}}_{ij} - \widehat{A}^{\text{in}}_{ij}$.
-   A negative difference means the fitted contribution shifts towards
-   greater acceleration *towards* the neighbour at fixed displacement.
-   Read it alongside both estimates, especially if either changes sign.
-
-**Figure 4 — six arrows, two phases.** One directed arrow per row,
-coefficient on the horizontal axis, two connected points for in and out.
-Include zero; label units $\mathrm{s}^{-2}$. With enough independent
-passages, resample whole passages and refit to show uncertainty;
-preserve match or team grouping when pooling.
-
-> *Caption.* Each row gives the effect of player $j$'s relative position
-> on player $i$'s modelled acceleration ($j \to i$). Negative values
-> indicate acceleration towards $j$; positive values indicate acceleration
-> away from $j$.
-
-**Priority sensitivity check:** add observed ball-relative position as a
-predictor and repeat the comparison. Both defenders may move because the
-ball moves. Report whether the direction and size of the phase differences
-persist. This is more informative here than adding a fifth latent
-"player" with its own ball dynamics.
+**Confirmed numerically** by `scripts/check_ips_model.py`, $N=10$, $\Delta=1/25$, over a
+grid of $(\rho,\beta)$: the condition agrees with $\max|\lambda(\mathbf M)|<1$ at every point, and the boundary is
+exact — at $\beta=1$, $\rho=0.9984$ gives $\max|\lambda|=1.000000000$, with $\rho=0.9983$
+giving $0.999950$ and $\rho=0.9985$ giving $1.000050$. The $\beta=0$ rows are where the
+first condition earns its place: $\max|\lambda|=1$ exactly, for every $\rho$ tried.
 
 ---
 
-## 8. Experiment 4 — gap closure against opponent progression
+## 6. Code
 
-**One row per turnover.** A phase-level $\widehat{A}^{\text{out}}_{ij}$
-describes a relationship across many events; this gives a separate
-defensive response for each.
+| item | state |
+|---|---|
+| `LGSSM` with time-varying known drift `u`; filter, smoother | **done** — covers $Db_t$ with no library change |
+| `fit_network`: entrywise $\ell_1$, masking, per-step drift | **done** |
+| `transition_mask`, `network_model` | **done** |
+| `MeanFieldIPS`, `decoupled_filter`, `decoupled_smoother`, `fit_mean_field` | **done, but no drift support** — needed for §3 |
+| `scripts/verify_decoupling.py` | **done**, general in $A$ and $B$; transform cost not broken out |
+| **Structured estimator** $\mathbf M(\rho,\beta,A)$ | **missing — critical path** |
+| `tracking_ips` default coupling | **wrong model**: couples velocity←velocity; (8.2) says velocity←position |
+| `fit_em` F-update under a *time-varying* drift | **bug**: uses `u_at(0)` where it needs $\sum_t u_{t-1}m_{t-1}^\top$ |
+| Metrica loader incl. ball, `on_pitch`, `longest_complete_window` | written, **never run on a real file** |
+| Passage extraction: open play, role alignment, direction flip, substitution splits | nothing |
+| One-second forecast harness, three models at common times | nothing |
+| $\lambda$ selection on validation passages | nothing |
+| Missing observations in `fit_network` | raises `NotImplementedError` |
+| Figures | nothing |
 
-| At each turnover | Definition |
-| --- | --- |
-| **Time zero** | first clear open-play loss by the focal team; record ball position and pitch zone |
-| **Defensive pair** | of LB–LCB, LCB–RCB, RCB–RB, the pair whose midpoint is closest to the ball at time zero; then held fixed |
-| **Early response** | with $g(s)$ the absolute across-pitch separation at second $s$, closure $C = g(0) - g(2)$. $C = +3$ m means the gap narrowed by three metres |
-| **Subsequent outcome** | for opponents still in possession at second two, signed forward ball displacement from second two to second eight or the end of the possession; record elapsed time and how it ended |
-| **Early regains** | reported separately with counts and starting zones; stoppages and tracking loss recorded separately too |
-
-Use **filtered** positions for the early response, so later opponent
-movement cannot leak backwards into the estimated gap at second two.
-Check against observed tracking gaps as a sensitivity analysis. Account
-for the starting gap $g(0)$ and the turnover zone where counts allow — a
-pair starting two metres apart has far less room to close than one
-starting twelve metres apart.
-
-**Figure 5 — two annotated turnovers.** Same pitch scale in both panels.
-Defenders at seconds zero and two, the chosen pair, the ball at loss, the
-opponent's subsequent path. Annotate starting gap, closure, progression
-and duration. Choose the examples by a declared rule, such as the events
-nearest the lower and upper quartiles of closure.
-
-**Figure 6 — closure against progression.** One turnover per point,
-closure horizontal, opponent forward metres vertical, coloured by starting
-zone. Early-regain count beside the plot. Because possessions ending early
-have less time to progress, repeat for those lasting the full window and
-report how many remain. **If the sample is small, present the event-level
-scatter and the pitch examples as a case study.**
-
-The tactical reading can go either way. A centre-back stepping across may
-close a central passing lane; near the touchline a full-back stepping wide
-to confront the ball can widen the gap while delaying the attack. Those
-two cases are why the pitch plots and starting zones matter.
+Two notes on that table. The `fit_em` bug is **off §8's critical path** — §8 uses
+`fit_network`, which gets the time-varying drift right — and it does not touch §5, which
+only estimates $Q$ and $R$ and so never enters the F branch. It is still a real bug in
+shared code and someone should fix it. The `tracking_ips` coupling is a one-line change
+(`B[2:, :2]` rather than `B[2:, 2:]`) but it changes what the function *means*, so its
+docstring and tests go with it.
 
 ---
 
-## 9. Mean-field verification, kept separate
+## 7. Experiment 1 — can we recover known interactions? (§8.4.1)
 
-Retain the stacked-versus-decoupled comparison under the **specific
-mean-field structure implemented in the code**. Report which filtered or
-smoothed quantities are compared, the maximum absolute disagreement, and
-runtime across $N$ from repeated timings at a common sequence length. A
-two-panel accuracy-and-runtime figure is enough.
+Simulate passages from a known sparse network; withhold the true links *and the
+velocities* from the estimator; supply the ball input.
 
-**Use the joint 16-dimensional filter for the football experiments**
-unless exact decoupling is also established for that sparse network — a
-back four with role-specific neighbours is not mean-field coupled.
+- Include a **left-back → left-winger link with its reverse set to zero**, which is the
+  asymmetry the whole method claims to detect.
+- Repeat at **two measurement-noise levels** and across independent simulations.
+- Include a **network with no links at all**, to measure false detections.
 
----
+Report: fraction of true arrows recovered, fraction of selected arrows that are correct,
+and the error in their strengths. Then use those numbers to say *which individual arrows
+can be interpreted reliably* — this is the experiment that licenses, or refuses to
+license, every per-arrow claim later.
 
-## 10. Code
-
-| | state |
-| --- | --- |
-| `MeanFieldIPS`, `decoupled_filter`, `decoupled_smoother` | done, exact to 1e-16 |
-| `network_model`, stacked filtering, `fit_mean_field` | done |
-| `fit_network` — free permitted entries, $\ell_1$, mask | done, **wrong parametrisation for this model** |
-| **Structured $M(A) = M_0 + \sum A_{ij}E_{ij}$ estimator** | **missing — critical path** |
-| The three implementation tests of §2 | missing |
-| Metrica loader | done, never run on a real file |
-| IDSSE loader | nothing |
-| Passage splitter, held-out scorer | nothing |
-| Turnover detection, gap-closure measure | nothing |
-| Figures 1–6 | nothing |
+**Figure 1.** True and fitted networks side by side.
+**Figure 2.** Recovery against $\lambda$, or against noise level.
 
 ---
 
-## 11. Decisions still open
+## 8. Experiment 2 — do teammate positions improve match forecasts? (§8.4.2)
 
-1. **Dataset** — Metrica or IDSSE. Neither verified. Blocks §4 onwards.
-2. **Multi-horizon forecasting** — currently future work.
-3. **Switching HMM** — currently future work, one sentence in the conclusion.
+The headline result.
+
+**Data.** Name the dataset, team, matches, sampling interval and usable open-play
+passages. Align roles and attacking direction, convert to metres, split at substitutions.
+Hold out whole matches where feasible, contiguous passages otherwise.
+
+**Forecast protocol**, identical for all three models:
+
+1. Filter to time $t$.
+2. Propagate the transition $1/\Delta$ steps with no new observations.
+3. **Hold the ball at $b_t$ throughout that second**, in every model, so the forecast uses
+   only information available at its start.
+4. Record the distance in metres between predicted and recorded position.
+
+All three models forecast *the same ten players at the same times*, so the per-forecast
+differences are paired.
+
+**Reporting.** Three average errors. Then, per held-out passage,
+
+$$\text{gain}=\text{error}(\text{mean-field})-\text{error}(\text{network}),$$
+
+positive favouring the learned links, summarised across passages or matches with its
+uncertainty. The answer to the main question is this number, in metres, with that
+uncertainty.
+
+**Figure 3.** The three errors with uncertainty, and the paired per-passage gain.
 
 ---
 
-## 12. Order of work
+## 9. Follow-up — which players and phases account for the gain? (§8.4.3)
 
-1. **Build the structured estimator** and its three tests.
-   **In parallel:** the §4 feasibility check — one turnover plot, one
-   feasibility table. Synthetic recovery cannot answer whether the data
-   contain enough events.
-2. **Experiment 1**, synthetic recovery — Figures 1 and 2.
-3. **Mean-field verification** — one two-panel figure.
-4. **Experiment 2**, the pooled network comparison — Figure 3.
-5. **Experiment 3**, possession — Figure 4.
-6. **Experiment 4**, turnovers — Figures 5 and 6.
+Reuses Experiment 2's forecasts, so it costs almost nothing once that exists.
 
-**Figures 4 to 6 get the most space.** They carry the argument the reader
-should remember: how the same defenders coordinate across possession
-phases, and what happens to the opponent's attack after those defenders
-react.
+- **By role**: wingers, strikers, others. **By phase**: passages beginning in and out of
+  possession. Fitted on both phases together — this asks when a *pooled* network helps,
+  not whether the network differs by phase. (The previous plan's phase-specific
+  coefficients are not part of this plan.)
+- **Single-link ablation**: pick one direction in advance, left-back → left winger. Refit
+  with that one coefficient fixed to zero. Compare winger errors on the same passages.
+  This measures the added predictive value of the left-back *while every other input is
+  still available*, which is the only honest version of the claim.
 
-**Attribution for the report:** "We adopt the relative-position
-interaction model suggested by Sam and apply it to a back four with
-possession-dependent interaction weights." The adjacent-role network, the
-possession comparison and the turnover measure are design choices of this
-chapter.
+**Figure 4.** Gain by role and phase.
+**Figure 5.** The ablation.
 
-**Figures** as scripts in `scripts/figures/`, PDFs committed to
-`report/figures/`, as in Chapter 5.
+---
+
+## 10. Decisions still open
+
+1. **Dataset — blocks §8 onwards.** Metrica or IDSSE, neither verified. This plan needs
+   **ball tracking as well as player tracking**, which narrows it: the Metrica loader is
+   written against files with a ball column, but has never been run on a real one. The
+   first deliverable here is small and concrete: load one match, plot one open-play
+   passage with the ball, and produce a table of how many usable passages a match yields
+   after the open-play, substitution and completeness filters. Do this **in parallel with
+   the estimator** — simulation cannot tell you whether real matches contain enough clean
+   passages.
+2. **$\beta$: profiled or jointly estimated.** Start profiled (§4).
+3. **Missing observations.** `fit_network` refuses NaN. The plan's "split at substitutions
+   and use complete passages" may be enough; if it is not, the filter already supports
+   gappy data and only `fit_network`'s guard would need lifting.
+4. **Multi-horizon forecasting** (1–3 s) and a **switching model** for possession phases
+   are both outside Sam's methods. They stay as future work unless the question itself
+   changes.
+
+---
+
+## 11. Order of work
+
+1. **Structured estimator** $\mathbf M(\rho,\beta,A)$ with $\beta$ profiled, plus the three
+   implementation tests of §4. — *in parallel with* —
+   **Dataset feasibility**: one passage plot with the ball, one passage-count table (§10.1).
+2. **Stability check** (§5): confirm $\rho+\Delta^2\beta<1$ numerically, and report
+   $\rho(\mathbf M)$ per network.
+3. **Mean-field drift support** and the joint-vs-decoupled agreement check (§3), plus the
+   transform-cost breakout in `verify_decoupling.py`.
+4. **Experiment 1** — Figures 1–2. Nothing per-arrow may be claimed before this.
+5. **Experiment 2** — Figure 3. The headline number.
+6. **Follow-up** — Figures 4–5.
