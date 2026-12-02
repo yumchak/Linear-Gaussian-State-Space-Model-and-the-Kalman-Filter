@@ -13,13 +13,22 @@ dependencies = ["numpy>=1.22"]
 [project.optional-dependencies]
 dev = ["pytest>=7"]
 plots = ["matplotlib>=3.5"]
-notebooks = ["matplotlib>=3.5", "jupyter>=1.0"]
+notebooks = ["matplotlib>=3.5", "jupyter>=1.0", "pandas>=1.3"]
+# Section 8 only: reads the IDSSE/DFL position XML.  Not needed by the
+# filter, the smoother or EM, so it stays out of the runtime dependency.
+football = ["floodlight>=0.4", "pandas>=1.3"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+    # Section 8's recovery test fits the full ten-player model, which takes
+    # tens of seconds.  Run it with `pytest -m slow`, skip it with
+    # `pytest -m "not slow"`; a plain `pytest` runs everything.
+    "slow: fits a full-sized model and takes tens of seconds",
+]
 filterwarnings = [
     # A numerics library should not be warning at all, so make it an error.
     "error",

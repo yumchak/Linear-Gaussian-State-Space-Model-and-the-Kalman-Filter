@@ -47,6 +47,23 @@ from .ips import (
     switch_basis,
     transition_mask,
 )
+from .teammates import (
+    FORMATION,
+    KINDS,
+    ROLES,
+    Passage,
+    TeammateFit,
+    TeammateParams,
+    fit_model,
+    forecast_1s,
+    forecast_errors,
+    model_matrices,
+    planted_links,
+    rts_moments,
+    selected_links,
+    simulate_passage,
+    spectral_radius,
+)
 from .kalman import (
     LGSSM,
     FilterResult,
@@ -58,6 +75,23 @@ from .kalman import (
 )
 
 __all__ = [
+    # Section 8: the teammate model.  lgssm.idsse holds its match loader,
+    # imported on demand because it needs floodlight.
+    "FORMATION",
+    "KINDS",
+    "ROLES",
+    "Passage",
+    "TeammateFit",
+    "TeammateParams",
+    "fit_model",
+    "forecast_1s",
+    "forecast_errors",
+    "model_matrices",
+    "planted_links",
+    "rts_moments",
+    "selected_links",
+    "simulate_passage",
+    "spectral_radius",
     "LGSSM",
     "FilterResult",
     "SmootherResult",

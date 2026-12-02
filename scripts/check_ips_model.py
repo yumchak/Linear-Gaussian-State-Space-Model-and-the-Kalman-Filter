@@ -149,6 +149,55 @@ def check_stability() -> int:
     return failures
 
 
+def interaction_laplacian(A: np.ndarray) -> np.ndarray:
+    """``L`` with ``sum_j A_ij (X^i - X^j) = (L X)_i``.
+
+    ``L = diag(row sums) - A_off``.  Its rows sum to zero by construction,
+    so it always has the eigenvalue 0 with eigenvector ``1`` -- the
+    consensus mode, the same one the ball input lands on in claim 3.
+    """
+    off = A - np.diag(np.diag(A))
+    return np.diag(off.sum(axis=1)) - off
+
+
+def radius_from_modes(rho: float, beta: float, A: np.ndarray,
+                      dt: float = DT) -> float:
+    """Spectral radius from the 2x2 block of each Laplacian eigenvalue."""
+    worst = 0.0
+    for mu in np.linalg.eigvals(interaction_laplacian(A)):
+        block = np.array([[1.0, dt], [dt * (mu - beta), rho]])
+        worst = max(worst, float(np.abs(np.linalg.eigvals(block)).max()))
+    return worst
+
+
+def check_laplacian(n_draws: int = 4000, seed: int = 11) -> tuple:
+    """Claim 4: with links, the spectrum is one 2x2 block per mode of L.
+
+    The stacked transition is ``[[I, dt I], [dt (L - beta I), rho I]]``, so
+    every eigenvalue of the full ``4N x 4N`` matrix comes from one
+    eigenvalue of ``L``.  That is what makes ``beta > 0`` *necessary* for
+    every network: ``L`` always has the eigenvalue 0, and its block is
+    exactly the no-network case.
+    """
+    rng = np.random.default_rng(seed)
+    worst_gap, disagreements, smallest = 0.0, 0, 0.0
+    for _ in range(n_draws):
+        n = int(rng.integers(3, 7))
+        A = np.zeros((n, n))
+        off = ~np.eye(n, dtype=bool)
+        A[off] = (rng.uniform(-0.25, 0.10, size=off.sum())
+                  * (rng.random(off.sum()) < 0.5))
+        rho, beta = rng.uniform(0.5, 1.05), rng.uniform(-0.3, 1.5)
+        full = float(np.abs(np.linalg.eigvals(
+            structured_transition(rho, beta, A))).max())
+        modes = radius_from_modes(rho, beta, A)
+        worst_gap = max(worst_gap, abs(full - modes))
+        disagreements += (modes < 1.0) != (full < 1.0)
+        smallest = max(smallest, float(
+            np.abs(np.linalg.eigvals(interaction_laplacian(A))).min()))
+    return worst_gap, disagreements, smallest
+
+
 def check_boundary() -> None:
     """Claim 2, at the edge: rho = 1 - dt^2 beta should sit exactly on it."""
     free = np.zeros((N_PLAYERS, N_PLAYERS))
@@ -198,11 +247,22 @@ def main() -> None:
     print(f"   contrast modes, max |entry|  = {leakage:.3e}")
     print()
 
+    print("4. with links: one 2x2 block per eigenvalue of the Laplacian L")
+    mode_gap, disagreements, smallest = check_laplacian()
+    print(f"   max |radius(M) - radius from L's modes| = {mode_gap:.3e}")
+    print(f"   disagreements about stability           = {disagreements}")
+    print(f"   max |smallest eigenvalue of L|          = {smallest:.3e}"
+          "   (0 = the consensus mode)")
+    print()
+
     assert gap < TOLERANCE, "the plan's A and B do not give the structured M"
     assert failures == 0, f"{failures} stability predictions were wrong"
     assert leakage < TOLERANCE, "the contrast modes picked up ball drift"
     assert scaling < TOLERANCE, "mode 0 is not sqrt(N) times the per-player drift"
-    print("all three claims hold")
+    assert mode_gap < 1e-10, "the Laplacian modes do not give M's spectrum"
+    assert disagreements == 0, f"{disagreements} stability calls disagreed"
+    assert smallest < 1e-10, "L has no zero eigenvalue, so no consensus mode"
+    print("all four claims hold")
 
 
 if __name__ == "__main__":

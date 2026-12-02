@@ -1,0 +1,6 @@
+match,opponent,Hz,frames@5Hz,tracked min,eligible min,passages,forecast times,in poss,out poss,note
+J03WPY,1. FC Nürnberg,25.0,29243,97.5,38.7,106,9821,6291,3530,"0 slot handovers, 10 speed-gate cuts"
+J03WOH,SSV Jahn Regensburg,25.0,27443,91.5,48.0,135,11950,6601,5349,"0 slot handovers, 11 speed-gate cuts"
+J03WQQ,FC St. Pauli,25.0,28470,94.9,0.0,0,0,0,0,no frame maps onto the ten slots: this fixture's formation is not the 4-2-3-1 the slots are defined for
+J03WOY,F.C. Hansa Rostock,25.0,28508,95.0,42.2,121,10590,5432,5158,"0 slot handovers, 1 speed-gate cuts"
+J03WR9,1. FC Kaiserslautern,25.0,29363,97.9,0.0,0,0,0,0,no frame maps onto the ten slots: this fixture's formation is not the 4-2-3-1 the slots are defined for
